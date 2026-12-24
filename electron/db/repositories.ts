@@ -34,6 +34,7 @@ import type {
   PayHeroConfig,
   PaymentProviderTransaction,
   PaymentProviderTransactionStatus,
+  SerialUnit,
 } from '../../src/shared/types';
 import { allocateFefoBatches, calculateLineTotals, formatKes, convertQuantityToBase, convertBaseToUom } from '../../src/shared/pricing';
 import {
@@ -971,6 +972,7 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
     if (req.table_tag?.trim()) requireCapability('RESTAURANT', 'use table tags');
     if (resolved.some(({ line }) => line.assigned_staff_id)) requireCapability('SALON', 'assign staff');
     if (resolved.some(({ catalogItem }) => catalogItem.item_type === 'BATCHED')) requireCapability('PHARMACY', 'sell pharmacy items');
+    if (resolved.some(({ catalogItem }) => (catalogItem.is_serialized ?? 0) === 1)) requireCapability('ELECTRONICS', 'sell serialized items');
     let targetOrderId = req.existing_order_id ?? '';
 
     if (targetOrderId) {
@@ -1119,6 +1121,7 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
     if (req.table_tag?.trim()) requireCapability('RESTAURANT', 'use table tags');
     if (resolved.some(({ line }) => line.assigned_staff_id)) requireCapability('SALON', 'assign staff');
     if (resolved.some(({ catalogItem }) => catalogItem.item_type === 'BATCHED')) requireCapability('PHARMACY', 'sell pharmacy items');
+    if (resolved.some(({ catalogItem }) => (catalogItem.is_serialized ?? 0) === 1)) requireCapability('ELECTRONICS', 'sell serialized items');
 
     // Server-side stock enforcement for routed sales (WO-VT-031).
     if (ctx?.enforce_stock) {
@@ -1232,6 +1235,21 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
     `);
 
     for (const { line, catalogItem, staff, uomId, conversionFactor, baseQuantity, unitPriceMinor } of resolved) {
+      // Serial number validation for serialized items.
+      if ((catalogItem.is_serialized ?? 0) === 1) {
+        const serials = (line.serial_numbers ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
+        if (serials.length !== Math.round(baseQuantity)) {
+          throw new Error(`Serial number required for each unit of ${catalogItem.name}.`);
+        }
+        const seen = new Set<string>();
+        for (const s of serials) {
+          if (seen.has(s)) throw new Error(`Duplicate serial number ${s} for ${catalogItem.name}.`);
+          seen.add(s);
+          const su = db.prepare('SELECT id, status FROM serial_units WHERE item_id = ? AND serial_number = ?').get(catalogItem.id, s) as { id: string; status: string } | undefined;
+          if (!su) throw new Error(`Serial ${s} not found for ${catalogItem.name}.`);
+          if (su.status !== 'IN_STOCK') throw new Error(`Serial ${s} is not in stock.`);
+        }
+      }
       const staffCommissionBps =
         profile.feature_flags.enableStaffCommission && staff ? staff.commission_rate_bps : 0;
 
@@ -1327,8 +1345,9 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
         taxTotal += calc.taxAmountMinor;
         grandTotal += calc.lineTotalMinor;
 
+        const orderItemId = uuidv7();
         insertOrderItemStmt.run(
-          uuidv7(),
+          orderItemId,
           targetOrderId,
           catalogItem.id,
           null,
@@ -1347,6 +1366,19 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
           line.notes ?? null,
           line.kitchen_status ?? 'NONE'
         );
+
+        // Mark serialized units as sold.
+        if ((catalogItem.is_serialized ?? 0) === 1) {
+          const serials = (line.serial_numbers ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
+          const warrantyExpiry = catalogItem.warranty_months
+            ? new Date(new Date(now).getTime() + catalogItem.warranty_months * 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+            : null;
+          for (const s of serials) {
+            db.prepare(
+              `UPDATE serial_units SET status = 'SOLD', order_id = ?, order_item_id = ?, customer_id = ?, sold_at = ?, warranty_expiry = ? WHERE item_id = ? AND serial_number = ?`
+            ).run(targetOrderId, orderItemId, req.customer_id ?? null, now, warrantyExpiry, catalogItem.id, s);
+          }
+        }
 
         if (isStockDeductedItemType(catalogItem.item_type)) {
           updateStockStmt.run(baseQuantity, catalogItem.id);
@@ -1592,6 +1624,10 @@ export function voidOrder(orderId: string, managerPin: string, reason: string): 
           created_at: now,
         });
       }
+      // Restore serialized units to stock.
+      db.prepare(
+        `UPDATE serial_units SET status = 'IN_STOCK', order_id = NULL, order_item_id = NULL, customer_id = NULL, sold_at = NULL, warranty_expiry = NULL WHERE order_id = ?`
+      ).run(orderId);
     }
 
     enqueueOutbox(db, 'ORDER', orderId, 'UPDATE', getOrderDetail(orderId));
@@ -1733,6 +1769,7 @@ export function createCatalogItem(input: CatalogItemInput, managerPin: string): 
   const norm = normalizeCatalogInput(input);
   if (norm.item_type === 'BATCHED') requireCapability('PHARMACY', 'add pharmacy items');
   if (norm.printer_route === 'KITCHEN' || norm.printer_route === 'BAR') requireCapability('RESTAURANT', 'use kitchen or bar printing');
+  if (norm.is_serialized) requireCapability('ELECTRONICS', 'add serialized items');
   const id = uuidv7();
   const now = new Date().toISOString();
 
@@ -1745,8 +1782,8 @@ export function createCatalogItem(input: CatalogItemInput, managerPin: string): 
       INSERT INTO catalog_items (
         id, category_id, sku, barcode, name, generic_name, item_type, vertical_scope,
         selling_price_minor, cost_price_minor, tax_rate_bps, stock_qty, reorder_level,
-        printer_route, is_controlled_drug, service_duration_mins, is_active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        printer_route, is_controlled_drug, service_duration_mins, is_serialized, warranty_months, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
     `).run(
       id,
       norm.category_id,
@@ -1764,6 +1801,8 @@ export function createCatalogItem(input: CatalogItemInput, managerPin: string): 
       norm.printer_route,
       norm.is_controlled_drug,
       norm.service_duration_mins,
+      norm.is_serialized,
+      norm.warranty_months,
       now
     );
     const created = db.prepare('SELECT * FROM catalog_items WHERE id = ?').get(id) as CatalogItem;
@@ -1783,6 +1822,7 @@ export function updateCatalogItem(
   const norm = normalizeCatalogInput(input);
   if (norm.item_type === 'BATCHED') requireCapability('PHARMACY', 'edit pharmacy items');
   if (norm.printer_route === 'KITCHEN' || norm.printer_route === 'BAR') requireCapability('RESTAURANT', 'use kitchen or bar printing');
+  if (norm.is_serialized) requireCapability('ELECTRONICS', 'edit serialized items');
 
   db.transaction(() => {
     const existing = db.prepare('SELECT id, stock_qty FROM catalog_items WHERE id = ?').get(id) as
@@ -1800,7 +1840,8 @@ export function updateCatalogItem(
       UPDATE catalog_items SET
         category_id = ?, sku = ?, barcode = ?, name = ?, generic_name = ?, item_type = ?,
         vertical_scope = ?, selling_price_minor = ?, cost_price_minor = ?, tax_rate_bps = ?,
-        reorder_level = ?, printer_route = ?, is_controlled_drug = ?, service_duration_mins = ?
+        reorder_level = ?, printer_route = ?, is_controlled_drug = ?, service_duration_mins = ?,
+        is_serialized = ?, warranty_months = ?
       WHERE id = ?
     `).run(
       norm.category_id,
@@ -1817,6 +1858,8 @@ export function updateCatalogItem(
       norm.printer_route,
       norm.is_controlled_drug,
       norm.service_duration_mins,
+      norm.is_serialized,
+      norm.warranty_months,
       id
     );
     const updated = db.prepare('SELECT * FROM catalog_items WHERE id = ?').get(id) as CatalogItem;
@@ -1847,6 +1890,42 @@ export function setCatalogItemActive(id: string, active: boolean, managerPin: st
 
 export function deactivateCatalogItem(id: string, managerPin: string): CatalogItem {
   return setCatalogItemActive(id, false, managerPin);
+}
+
+// WO-VT-042: serial number / IMEI management.
+export function listSerialUnits(itemId?: string): SerialUnit[] {
+  const db = getDb();
+  if (itemId) {
+    return db.prepare('SELECT * FROM serial_units WHERE item_id = ? ORDER BY created_at DESC').all(itemId) as SerialUnit[];
+  }
+  return db.prepare('SELECT * FROM serial_units ORDER BY created_at DESC').all() as SerialUnit[];
+}
+
+export function createSerialUnit(input: { item_id: string; serial_number: string; notes?: string | null }, managerPin: string): SerialUnit {
+  requirePermissionPin(managerPin, 'catalog.manage', 'add serial numbers');
+  const db = getDb();
+  const item = db.prepare('SELECT id, is_serialized FROM catalog_items WHERE id = ?').get(input.item_id) as { id: string; is_serialized: number } | undefined;
+  if (!item) throw new Error('Catalog item not found.');
+  if ((item.is_serialized ?? 0) !== 1) throw new Error('Item is not serialized.');
+  requireCapability('ELECTRONICS', 'manage serial numbers');
+  const serial = String(input.serial_number ?? '').trim();
+  if (!serial) throw new Error('Serial number is required.');
+  const id = uuidv7();
+  const now = new Date().toISOString();
+  db.prepare(
+    'INSERT INTO serial_units (id, item_id, serial_number, status, notes, created_at) VALUES (?, ?, ?, \'IN_STOCK\', ?, ?)'
+  ).run(id, input.item_id, serial, input.notes ?? null, now);
+  return db.prepare('SELECT * FROM serial_units WHERE id = ?').get(id) as SerialUnit;
+}
+
+export function deleteSerialUnit(id: string, managerPin: string): void {
+  requirePermissionPin(managerPin, 'catalog.manage', 'delete serial numbers');
+  const db = getDb();
+  requireCapability('ELECTRONICS', 'manage serial numbers');
+  const row = db.prepare('SELECT id, status FROM serial_units WHERE id = ?').get(id) as { id: string; status: string } | undefined;
+  if (!row) throw new Error('Serial unit not found.');
+  if (row.status !== 'IN_STOCK') throw new Error('Only in-stock serial units can be deleted.');
+  db.prepare('DELETE FROM serial_units WHERE id = ?').run(id);
 }
 
 const CUSTOMER_SELECT_WITH_BALANCE = `

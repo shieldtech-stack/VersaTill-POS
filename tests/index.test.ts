@@ -16,3 +16,4 @@ import './remoteServices.test';
 import './setup.test';
 import './capabilities.test';
 import './payhero.test';
+import './serials.test';

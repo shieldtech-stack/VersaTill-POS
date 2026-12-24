@@ -104,6 +104,10 @@ const posApi: PosApi = {
     ipcRenderer.invoke('pos:updateCatalogItem', id, input, managerPin),
   deactivateCatalogItem: (id: string, managerPin: string) =>
     ipcRenderer.invoke('pos:deactivateCatalogItem', id, managerPin),
+  listSerialUnits: (itemId?: string) => ipcRenderer.invoke('pos:listSerialUnits', itemId),
+  createSerialUnit: (input: { item_id: string; serial_number: string; notes?: string | null }, managerPin: string) =>
+    ipcRenderer.invoke('pos:createSerialUnit', input, managerPin),
+  deleteSerialUnit: (id: string, managerPin: string) => ipcRenderer.invoke('pos:deleteSerialUnit', id, managerPin),
   setCatalogItemActive: (id: string, active: boolean, managerPin: string) =>
     ipcRenderer.invoke('pos:setCatalogItemActive', id, active, managerPin),
   listCustomers: () => ipcRenderer.invoke('pos:listCustomers'),

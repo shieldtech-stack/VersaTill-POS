@@ -307,6 +307,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:deactivateCatalogItem', (_e, id: string, managerPin: string) =>
     repo.deactivateCatalogItem(id, managerPin)
   );
+  ipcMain.handle('pos:listSerialUnits', (_e, itemId?: string) => repo.listSerialUnits(itemId));
+  ipcMain.handle('pos:createSerialUnit', (_e, input: { item_id: string; serial_number: string; notes?: string | null }, managerPin: string) =>
+    repo.createSerialUnit(input, managerPin)
+  );
+  ipcMain.handle('pos:deleteSerialUnit', (_e, id: string, managerPin: string) => repo.deleteSerialUnit(id, managerPin));
   ipcMain.handle('pos:listCustomers', () => repo.listCustomers());
   ipcMain.handle('pos:getCustomer', (_e, id: string) => repo.getCustomer(id));
   ipcMain.handle('pos:createCustomer', (_e, input: CreateCustomerInput) => repo.createCustomer(input));

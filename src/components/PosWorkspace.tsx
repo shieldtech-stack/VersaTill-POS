@@ -73,6 +73,7 @@ export default function PosWorkspace() {
     updateCartDiscount,
     assignLineStaff,
     updateLineNotes,
+    updateLineSerials,
     removeCartLine,
     setCartMeta,
     clearCart,
@@ -540,14 +541,14 @@ export default function PosWorkspace() {
                     <div style={{ textAlign: 'right', fontWeight: 700 }}>{formatKes(lineTotal)}</div>
                   </div>
                   <div className="cart-line-controls">
-                    <button className="btn small" onClick={() => updateCartQty(line.localId, line.quantity - 1)}>
+                    <button className="btn small" onClick={() => updateCartQty(line.localId, line.quantity - 1)} disabled={(line.item.is_serialized ?? 0) === 1}>
                       −
                     </button>
                     <QtyInput
                       value={line.quantity}
                       onCommit={(q) => updateCartQty(line.localId, q)}
                     />
-                    <button className="btn small" onClick={() => updateCartQty(line.localId, line.quantity + 1)}>
+                    <button className="btn small" onClick={() => updateCartQty(line.localId, line.quantity + 1)} disabled={(line.item.is_serialized ?? 0) === 1}>
                       +
                     </button>
                     <input
@@ -564,6 +565,19 @@ export default function PosWorkspace() {
                       ✕
                     </button>
                   </div>
+                  {(line.item.is_serialized ?? 0) === 1 && (
+                    <div className="cart-line-extra">
+                      <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+                        <span className="muted">Serial / IMEI</span>
+                        <input
+                          className="input small-input"
+                          value={(line.serialNumbers ?? [])[0] ?? ''}
+                          onChange={(e) => updateLineSerials(line.localId, [e.target.value])}
+                          placeholder="Enter serial number"
+                        />
+                      </label>
+                    </div>
+                  )}
                   {flags?.enableStaffCommission && (
                     <div className="cart-line-extra">
                       <select

@@ -130,6 +130,20 @@ export interface Category {
   color_hex: string;
 }
 
+export interface SerialUnit {
+  id: string;
+  item_id: string;
+  serial_number: string;
+  status: 'IN_STOCK' | 'SOLD' | 'RETURNED';
+  order_id: string | null;
+  order_item_id: string | null;
+  customer_id: string | null;
+  sold_at: string | null;
+  warranty_expiry: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
 export interface ItemBatch {
   id: string;
   item_id: string;
@@ -162,6 +176,8 @@ export interface CatalogItem {
   is_controlled_drug: number;
   service_duration_mins: number | null;
   is_active: number;
+  is_serialized?: number;
+  warranty_months?: number;
   batches?: ItemBatch[];
 }
 
@@ -181,6 +197,8 @@ export interface CatalogItemInput {
   printer_route: 'RECEIPT' | 'KITCHEN' | 'BAR';
   is_controlled_drug: number;
   service_duration_mins?: number | null;
+  is_serialized?: number;
+  warranty_months?: number;
 }
 
 export interface CartLineInput {
@@ -192,6 +210,7 @@ export interface CartLineInput {
   kitchen_status?: 'NONE' | 'PENDING' | 'PRINTED';
   uom_id?: string | null;
   uom_conversion_id?: string | null;
+  serial_numbers?: string[] | null;
 }
 
 export interface PaymentInput {
@@ -271,6 +290,7 @@ export interface OrderItemRecord {
   commission_minor: number;
   notes: string | null;
   kitchen_status: 'NONE' | 'PENDING' | 'PRINTED';
+  serial_number?: string | null;
 }
 
 export interface PaymentRecord {
@@ -968,6 +988,9 @@ export interface PosApi {
   createCatalogItem: (input: CatalogItemInput, managerPin: string) => Promise<CatalogItem>;
   updateCatalogItem: (id: string, input: CatalogItemInput, managerPin: string) => Promise<CatalogItem>;
   deactivateCatalogItem: (id: string, managerPin: string) => Promise<CatalogItem>;
+  listSerialUnits: (itemId?: string) => Promise<SerialUnit[]>;
+  createSerialUnit: (input: { item_id: string; serial_number: string; notes?: string | null }, managerPin: string) => Promise<SerialUnit>;
+  deleteSerialUnit: (id: string, managerPin: string) => Promise<void>;
   setCatalogItemActive: (id: string, active: boolean, managerPin: string) => Promise<CatalogItem>;
   listCustomers: () => Promise<Customer[]>;
   getCustomer: (id: string) => Promise<Customer | null>;

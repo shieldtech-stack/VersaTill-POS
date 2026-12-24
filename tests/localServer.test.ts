@@ -254,7 +254,7 @@ test('local business server keeps terminal registrations across a restart and th
   // Re-running migrations on the same database is safe and keeps registrations.
   runMigrations(db);
   const version = (db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v;
-  assert.equal(version, 5);
+  assert.equal(version, 6);
   assert.equal(
     (db.prepare('SELECT COUNT(*) AS c FROM business_terminals').get() as { c: number }).c,
     1

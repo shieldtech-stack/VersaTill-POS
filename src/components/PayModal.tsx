@@ -250,14 +250,17 @@ export default function PayModal({
                 {row.method === 'MPESA' && (
                   stkPromptRow === row.key ? (
                     <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                      <input
-                        className="input"
-                        style={{ width: 120 }}
-                        placeholder="07..."
-                        value={stkPhoneInput}
-                        onChange={(e) => setStkPhoneInput(e.target.value)}
-                        autoFocus
-                      />
+                      <label className="pay-field" style={{ margin: 0 }}>
+                        <span className="pay-field-label">Phone</span>
+                        <input
+                          className="input"
+                          style={{ width: 120 }}
+                          placeholder="07..."
+                          value={stkPhoneInput}
+                          onChange={(e) => setStkPhoneInput(e.target.value)}
+                          autoFocus
+                        />
+                      </label>
                       <button
                         className="btn small"
                         disabled={busy || !stkPhoneInput.trim()}

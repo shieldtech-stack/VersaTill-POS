@@ -24,6 +24,7 @@ import type {
   OrderDetail,
   OrderRecord,
   RegisteredTerminal,
+  SerialUnit,
   RemoteServicesStatus,
   PrinterConfig,
   PrinterMode,
@@ -658,7 +659,11 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
   const [genericName, setGenericName] = useState('');
   const [printerRoute, setPrinterRoute] = useState<'RECEIPT' | 'KITCHEN' | 'BAR'>('RECEIPT');
   const [controlled, setControlled] = useState(false);
+  const [serialized, setSerialized] = useState(false);
+  const [warrantyMonths, setWarrantyMonths] = useState('0');
   const [duration, setDuration] = useState('');
+  const [serials, setSerials] = useState<SerialUnit[]>([]);
+  const [newSerial, setNewSerial] = useState('');
   const [managerPin, setManagerPin] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -695,7 +700,11 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
     setGenericName('');
     setPrinterRoute('RECEIPT');
     setControlled(false);
+    setSerialized(false);
+    setWarrantyMonths('0');
     setDuration('');
+    setSerials([]);
+    setNewSerial('');
     setMessage('');
     setError('');
   }
@@ -716,7 +725,14 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
     setGenericName(item.generic_name ?? '');
     setPrinterRoute(item.printer_route);
     setControlled(item.is_controlled_drug === 1);
+    setSerialized((item.is_serialized ?? 0) === 1);
+    setWarrantyMonths(String(item.warranty_months ?? 0));
     setDuration(item.service_duration_mins != null ? String(item.service_duration_mins) : '');
+    if ((item.is_serialized ?? 0) === 1) {
+      window.posApi.listSerialUnits(item.id).then(setSerials).catch(() => setSerials([]));
+    } else {
+      setSerials([]);
+    }
     setMessage('');
     setError('');
   }
@@ -764,6 +780,8 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
       printer_route: printerRoute,
       is_controlled_drug: controlled ? 1 : 0,
       service_duration_mins: itemType === 'SERVICE' ? durationMins : null,
+      is_serialized: serialized ? 1 : 0,
+      warranty_months: Number(warrantyMonths) || 0,
     };
     setBusy(true);
     try {
@@ -774,6 +792,12 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
       setEditingId(saved.id);
       setManagerPin('');
       setMessage(`${wasEdit ? 'Saved' : 'Added'} ${saved.name}.`);
+      if (saved.is_serialized) {
+        const list = await window.posApi.listSerialUnits(saved.id);
+        setSerials(list);
+      } else {
+        setSerials([]);
+      }
       await load();
       await refreshCatalogAndHeld();
     } catch (err) {
@@ -970,6 +994,83 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
                   Controlled / Rx drug
                 </label>
               </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  id="catalog-serialized"
+                  type="checkbox"
+                  checked={serialized}
+                  onChange={(e) => setSerialized(e.target.checked)}
+                />
+                <label htmlFor="catalog-serialized" className="muted" style={{ fontSize: 13 }}>
+                  Serialized item (track serial / IMEI)
+                </label>
+              </div>
+              {serialized && (
+                <div>
+                  <label className="field-label">Warranty (months)</label>
+                  <input
+                    className="input"
+                    inputMode="numeric"
+                    value={warrantyMonths}
+                    onChange={(e) => setWarrantyMonths(e.target.value)}
+                  />
+                </div>
+              )}
+              {editingId && serialized && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label className="field-label">Serial numbers (in stock)</label>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                    <input
+                      className="input"
+                      placeholder="New serial / IMEI"
+                      value={newSerial}
+                      onChange={(e) => setNewSerial(e.target.value)}
+                    />
+                    <button
+                      className="btn small"
+                      disabled={!newSerial.trim() || !managerPin.trim()}
+                      onClick={async () => {
+                        setError('');
+                        try {
+                          await window.posApi.createSerialUnit({ item_id: editingId, serial_number: newSerial.trim() }, managerPin.trim());
+                          setNewSerial('');
+                          const list = await window.posApi.listSerialUnits(editingId);
+                          setSerials(list);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                    >
+                      Add
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {serials.map((s) => (
+                      <span key={s.id} className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {s.serial_number} ({s.status})
+                        {s.status === 'IN_STOCK' && (
+                          <button
+                            className="btn small"
+                            style={{ padding: '0 4px' }}
+                            onClick={async () => {
+                              try {
+                                await window.posApi.deleteSerialUnit(s.id, managerPin.trim());
+                                const list = await window.posApi.listSerialUnits(editingId);
+                                setSerials(list);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : String(err));
+                              }
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                    {serials.length === 0 && <span className="muted" style={{ fontSize: 12 }}>No serials yet.</span>}
+                  </div>
+                </div>
+              )}
               <div style={{ gridColumn: '1 / -1' }}>
                 <label className="field-label">Manager PIN (required to save)</label>
                 <input

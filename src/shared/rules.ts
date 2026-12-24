@@ -40,6 +40,8 @@ export type NormalizedCatalogInput = {
   printer_route: 'RECEIPT' | 'KITCHEN' | 'BAR';
   is_controlled_drug: number;
   service_duration_mins: number | null;
+  is_serialized: number;
+  warranty_months: number;
 };
 
 export function isServiceItemType(itemType: string): boolean {
@@ -84,6 +86,11 @@ export function normalizeCatalogInput(input: CatalogItemInput): NormalizedCatalo
   if (duration !== null && (!Number.isFinite(duration) || duration < 0)) {
     throw new Error('Service duration cannot be negative.');
   }
+  const isSerialized = Number(input.is_serialized) ? 1 : 0;
+  const warrantyMonths = Math.round(Number(input.warranty_months) || 0);
+  if (!Number.isFinite(warrantyMonths) || warrantyMonths < 0) {
+    throw new Error('Warranty months cannot be negative.');
+  }
 
   return {
     sku,
@@ -101,6 +108,8 @@ export function normalizeCatalogInput(input: CatalogItemInput): NormalizedCatalo
     printer_route: route,
     is_controlled_drug: Number(input.is_controlled_drug) ? 1 : 0,
     service_duration_mins: duration,
+    is_serialized: isSerialized,
+    warranty_months: warrantyMonths,
   };
 }
 

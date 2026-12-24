@@ -22,6 +22,7 @@ export interface CartLine {
   assignedStaffId: string | null;
   notes: string;
   kitchenStatus: 'NONE' | 'PENDING' | 'PRINTED';
+  serialNumbers?: string[];
 }
 
 interface PosState {
@@ -56,6 +57,7 @@ interface PosState {
   updateCartDiscount: (localId: string, discountMinor: number) => void;
   assignLineStaff: (localId: string, staffId: string | null) => void;
   updateLineNotes: (localId: string, notes: string) => void;
+  updateLineSerials: (localId: string, serials: string[]) => void;
   removeCartLine: (localId: string) => void;
   setCartMeta: (meta: Partial<{ tableTag: string; customerName: string; customerPhone: string; orderNotes: string }>) => void;
   clearCart: () => void;
@@ -174,6 +176,28 @@ export const usePosStore = create<PosState>((set, get) => ({
   addToCart: (item) => {
     const { cart, profile } = get();
     const isRestaurant = profile?.feature_flags.enableKitchenTicket ?? false;
+    const isSerialized = (item.is_serialized ?? 0) === 1;
+
+    // Serialized items are tracked one unit per line; never merge or increment.
+    if (isSerialized) {
+      const kitchenStatus = isRestaurant && item.printer_route !== 'RECEIPT' ? 'PENDING' : 'NONE';
+      set({
+        cart: [
+          ...cart,
+          {
+            localId: crypto.randomUUID(),
+            item,
+            quantity: 1,
+            discountMinor: 0,
+            assignedStaffId: null,
+            notes: '',
+            kitchenStatus,
+            serialNumbers: [],
+          },
+        ],
+      });
+      return;
+    }
 
     // For restaurant kitchen items, keep separate line if previous line was already printed
     const existing = cart.find(
@@ -233,6 +257,12 @@ export const usePosStore = create<PosState>((set, get) => ({
   updateLineNotes: (localId, notes) => {
     set({
       cart: get().cart.map((c) => (c.localId === localId ? { ...c, notes } : c)),
+    });
+  },
+
+  updateLineSerials: (localId, serials) => {
+    set({
+      cart: get().cart.map((c) => (c.localId === localId ? { ...c, serialNumbers: serials } : c)),
     });
   },
 
@@ -325,6 +355,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         assigned_staff_id: c.assignedStaffId,
         notes: c.notes || null,
         kitchen_status: c.kitchenStatus,
+        serial_numbers: c.serialNumbers ?? null,
       })),
       payments,
     });

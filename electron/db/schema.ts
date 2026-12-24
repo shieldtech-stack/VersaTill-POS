@@ -742,6 +742,38 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_ppt_provider_ref ON payment_provider_transactions(provider_reference);
   `);
 
+  // WO-VT-042: electronics serial numbers and warranty.
+  const catalogColumns2 = db.prepare('PRAGMA table_info(catalog_items)').all() as Array<{ name: string }>;
+  if (!catalogColumns2.some((c) => c.name === 'is_serialized')) {
+    db.exec('ALTER TABLE catalog_items ADD COLUMN is_serialized INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!catalogColumns2.some((c) => c.name === 'warranty_months')) {
+    db.exec('ALTER TABLE catalog_items ADD COLUMN warranty_months INTEGER NOT NULL DEFAULT 0');
+  }
+  const orderItemColumns2 = db.prepare('PRAGMA table_info(order_items)').all() as Array<{ name: string }>;
+  if (!orderItemColumns2.some((c) => c.name === 'serial_number')) {
+    db.exec('ALTER TABLE order_items ADD COLUMN serial_number TEXT');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS serial_units (
+      id TEXT PRIMARY KEY,
+      item_id TEXT NOT NULL REFERENCES catalog_items(id),
+      serial_number TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'IN_STOCK' CHECK (status IN ('IN_STOCK', 'SOLD', 'RETURNED')),
+      order_id TEXT REFERENCES orders(id),
+      order_item_id TEXT REFERENCES order_items(id),
+      customer_id TEXT REFERENCES customers(id),
+      sold_at TEXT,
+      warranty_expiry TEXT,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE(item_id, serial_number)
+    );
+    CREATE INDEX IF NOT EXISTS idx_serial_units_item ON serial_units(item_id);
+    CREATE INDEX IF NOT EXISTS idx_serial_units_status ON serial_units(status);
+    CREATE INDEX IF NOT EXISTS idx_serial_units_order ON serial_units(order_id);
+  `);
+
   // Migration version tracking.
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`);
   const currentVersion = (db.prepare('SELECT MAX(version) as v FROM schema_migrations').get() as { v: number | null })?.v ?? 0;
@@ -756,5 +788,8 @@ export function runMigrations(db: Database.Database): void {
   }
   if (currentVersion < 5) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(5, new Date().toISOString());
+  }
+  if (currentVersion < 6) {
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(6, new Date().toISOString());
   }
 }
