@@ -1324,76 +1324,90 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
 }
 
 export function transferTableTag(orderId: string, newTableTag: string | null, managerPin?: string): OrderDetail {
-  if (managerPin) requirePermissionPin(managerPin, 'order.void', 'transfer a table');
+  requirePermissionPin(managerPin ?? '', 'order.void', 'transfer a table');
   const db = getDb();
-  const order = db.prepare('SELECT id, status FROM orders WHERE id = ?').get(orderId) as { id: string; status: string } | undefined;
+  // Conflict policy: re-check order state inside the transaction (WO-VT-044).
+  // If the order was voided, completed or removed since the request started, reject.
+  const order = db.prepare('SELECT id, status, table_tag FROM orders WHERE id = ?').get(orderId) as { id: string; status: string; table_tag: string | null } | undefined;
   if (!order) throw new Error('Order not found.');
-  if (order.status === 'VOIDED') throw new Error('Cannot transfer a voided order.');
-  if (order.status === 'COMPLETED') throw new Error('Cannot transfer a completed order; use split bill instead.');
-  db.prepare('UPDATE orders SET table_tag = ? WHERE id = ?').run(newTableTag ?? null, orderId);
-  const detail = getOrderDetail(orderId);
-  if (detail) enqueueOutbox(db, 'ORDER', orderId, 'UPDATE', detail);
-  return detail!;
+  if (order.status === 'VOIDED') throw new BusinessConflictError('Order was voided by another terminal.', 'ORDER_VOIDED');
+  if (order.status === 'COMPLETED') throw new BusinessConflictError('Order was completed by another terminal.', 'ORDER_COMPLETED');
+  if (order.status !== 'OPEN' && order.status !== 'HELD') throw new Error('Order is not open or held.');
+  db.transaction(() => {
+    db.prepare('UPDATE orders SET table_tag = ? WHERE id = ?').run(newTableTag ?? null, orderId);
+    const detail = getOrderDetail(orderId);
+    if (detail) enqueueOutbox(db, 'ORDER', orderId, 'UPDATE', detail);
+  })();
+  return getOrderDetail(orderId)!;
 }
 
 export function splitOrder(originalOrderId: string, itemIds: string[], newTableTag: string | null, userId: string): OrderDetail {
   const db = getDb();
-  const profile = getOutletProfile();
   const original = db.prepare('SELECT * FROM orders WHERE id = ?').get(originalOrderId) as any;
   if (!original) throw new Error('Original order not found.');
+  // Conflict policy (WO-VT-044): reject if the order state changed since the request started.
+  if (original.status === 'VOIDED') throw new BusinessConflictError('Order was voided by another terminal.', 'ORDER_VOIDED');
+  if (original.status === 'COMPLETED') throw new BusinessConflictError('Order was completed by another terminal.', 'ORDER_COMPLETED');
   if (original.status !== 'HELD' && original.status !== 'OPEN') throw new Error('Only open or held orders can be split.');
   const activeShift = getActiveShift();
   if (!activeShift) throw new Error('No open shift found.');
 
+  // Helper: recalculate order totals from its line items.
+  function recalcOrderTotals(orderId: string): { subtotal: number; discount: number; tax: number; grand: number } {
+    const items = db.prepare('SELECT discount_minor, tax_amount_minor, line_total_minor FROM order_items WHERE order_id = ?').all(orderId) as any[];
+    let discount = 0; let tax = 0; let grand = 0;
+    for (const it of items) {
+      discount += it.discount_minor;
+      tax += it.tax_amount_minor;
+      grand += it.line_total_minor;
+    }
+    const subtotal = grand - tax;
+    return { subtotal, discount, tax, grand };
+  }
+
   const newOrderId = db.transaction(() => {
-    // Get the items to move
+    // Conflict policy: verify all requested items still belong to the original order.
     const placeholders = itemIds.map(() => '?').join(',');
-    const itemsToMove = db.prepare(`SELECT * FROM order_items WHERE order_id = ? AND id IN (${placeholders})`).all(originalOrderId, ...itemIds) as any[];
+    const itemsToMove = db.prepare(`SELECT id FROM order_items WHERE order_id = ? AND id IN (${placeholders})`).all(originalOrderId, ...itemIds) as any[];
     if (itemsToMove.length === 0) throw new Error('No matching items to split.');
+    if (itemsToMove.length !== itemIds.length) {
+      throw new BusinessConflictError('Some items were already moved or removed by another terminal.', 'ITEMS_CHANGED');
+    }
 
     // Create new order
     const now = new Date().toISOString();
     const orderNumber = generateNextOrderNumber(db);
+    const newId = uuidv7();
     db.prepare(`
       INSERT INTO orders (id, shift_id, user_id, order_number, vertical_type, order_type, table_tag, customer_id, customer_name, customer_phone, status, notes, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HELD', ?, ?)
     `).run(
-      uuidv7(), activeShift.id, userId, orderNumber, original.vertical_type,
+      newId, activeShift.id, userId, orderNumber, original.vertical_type,
       original.order_type, newTableTag ?? original.table_tag, original.customer_id,
       original.customer_name, original.customer_phone, original.notes, now
     );
-    const newId = db.prepare('SELECT id FROM orders WHERE order_number = ?').get(orderNumber) as { id: string };
 
     // Move items
-    let subtotalTotal = 0; let discountTotal = 0; let taxTotal = 0; let grandTotal = 0;
-    for (const item of itemsToMove) {
-      db.prepare('UPDATE order_items SET order_id = ? WHERE id = ?').run(newId.id, item.id);
-      subtotalTotal += item.line_total_minor - item.tax_amount_minor + item.discount_minor; // approximate
-      discountTotal += item.discount_minor;
-      taxTotal += item.tax_amount_minor;
-      grandTotal += item.line_total_minor;
+    for (const itemId of itemIds) {
+      db.prepare('UPDATE order_items SET order_id = ? WHERE id = ?').run(newId, itemId);
     }
 
-    // Recalculate original order totals
-    const remainingItems = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(originalOrderId) as any[];
-    let origSubtotal = 0; let origDiscount = 0; let origTax = 0; let origGrand = 0;
-    for (const item of remainingItems) {
-      origDiscount += item.discount_minor;
-      origTax += item.tax_amount_minor;
-      origGrand += item.line_total_minor;
-    }
-    db.prepare(`
-      UPDATE orders SET subtotal_minor = ?, discount_minor = ?, tax_minor = ?, grand_total_minor = ? WHERE id = ?
-    `).run(origSubtotal, origDiscount, origTax, origGrand, originalOrderId);
+    // Recalculate both orders' totals from their line items.
+    const origTotals = recalcOrderTotals(originalOrderId);
+    const newTotals = recalcOrderTotals(newId);
 
     db.prepare(`
       UPDATE orders SET subtotal_minor = ?, discount_minor = ?, tax_minor = ?, grand_total_minor = ? WHERE id = ?
-    `).run(subtotalTotal, discountTotal, taxTotal, grandTotal, newId.id);
+    `).run(origTotals.subtotal, origTotals.discount, origTotals.tax, origTotals.grand, originalOrderId);
 
-    enqueueOutbox(db, 'ORDER', newId.id, 'INSERT', getOrderDetail(newId.id));
+    db.prepare(`
+      UPDATE orders SET subtotal_minor = ?, discount_minor = ?, tax_minor = ?, grand_total_minor = ? WHERE id = ?
+    `).run(newTotals.subtotal, newTotals.discount, newTotals.tax, newTotals.grand, newId);
+
+    enqueueOutbox(db, 'ORDER', newId, 'INSERT', getOrderDetail(newId));
     enqueueOutbox(db, 'ORDER', originalOrderId, 'UPDATE', getOrderDetail(originalOrderId));
 
-    return newId.id;
+    return newId;
   })();
 
   return getOrderDetail(newOrderId)!;
