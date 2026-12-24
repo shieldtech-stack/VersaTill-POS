@@ -225,6 +225,14 @@ Not started:
 - Added `tests/capabilities.test.ts` (12 tests). Test count is 141 passing.
 - Known limits: dependencies are a small fixed set; no per-capability configuration beyond feature flags; disabling a capability does not remove existing catalog items or historical transactions.
 
+## Recent changes (WO-VT-042)
+
+- Added electronics serial number and warranty foundation: `serial_units` table (migration version 6), `is_serialized` and `warranty_months` on `catalog_items`, and `serial_number` on `order_items`.
+- Added serial management repository functions, IPC and preload bindings, and capability gating behind ELECTRONICS.
+- Checkout enforces one serial per unit for serialized items and marks serials SOLD; void restores them to stock.
+- Catalog modal and cart now support serialized items and serial entry.
+- Added `tests/serials.test.ts`. Test count is 147 passing.
+
 ## Recommended next steps
 
 1. Restart the built app on the existing database and confirm the `payments` migration succeeds and old receipts and shifts still open.
