@@ -44,6 +44,8 @@ export default function PayModal({
   const [busy, setBusy] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerId, setCustomerId] = useState('');
+  const [stkPromptRow, setStkPromptRow] = useState<string | null>(null);
+  const [stkPhoneInput, setStkPhoneInput] = useState('');
 
   const hasCredit = rows.some((r) => r.method === 'CREDIT');
   const creditTotal = rows
@@ -246,63 +248,88 @@ export default function PayModal({
               )}
               <div className="pay-row-actions">
                 {row.method === 'MPESA' && (
-                <button
-                  className="btn small"
-                  disabled={busy}
-                  onClick={async () => {
-                    setError('');
-                    const phone = window.prompt('Customer phone number (07...)') || '';
-                    if (!phone.trim()) return;
-                    const amount = toMinor(row.amount);
-                    if (amount <= 0) {
-                      setError('Enter an amount before sending STK push.');
-                      return;
-                    }
-                    setBusy(true);
-                    let tx: any;
-                    try {
-                      const merchantReference = `POS-${Date.now()}`;
-                      tx = await window.posApi.initiateMpesaStkPush({
-                        amountMinor: amount,
-                        phone: phone.trim(),
-                        merchantReference,
-                      });
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : String(err));
-                      setBusy(false);
-                      return;
-                    }
-                    setBusy(false);
-                    setError('STK push sent. Waiting for confirmation...');
-                    // Poll in the background so the modal stays usable.
-                    (async () => {
-                      let confirmed: any = tx;
-                      for (let i = 0; i < 30; i++) {
-                        await new Promise((r) => setTimeout(r, 1000));
-                        try {
-                          const next = await window.posApi.getMpesaPaymentStatus(tx.providerReference || tx.id);
-                          if (next) confirmed = next;
-                          if (next && (next.status === 'SUCCESS' || next.status === 'FAILED')) break;
-                        } catch {
-                          // Keep polling; transient errors should not abort.
-                        }
-                      }
-                      if (confirmed?.status === 'SUCCESS') {
-                        updateRow(row.key, { ref: confirmed.mpesaReceipt || confirmed.providerReference });
-                        setError('');
-                      } else if (confirmed?.status === 'FAILED') {
-                        setError('STK push failed or was cancelled.');
-                      } else {
-                        setError('STK push sent. Payment not yet confirmed; enter the M-Pesa receipt manually.');
-                        if (confirmed?.providerReference) updateRow(row.key, { ref: confirmed.providerReference });
-                      }
-                    })();
-                  }}
-                  title="Send M-Pesa STK push"
-                >
-                  STK push
-                </button>
-              )}
+                  stkPromptRow === row.key ? (
+                    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                      <input
+                        className="input"
+                        style={{ width: 120 }}
+                        placeholder="07..."
+                        value={stkPhoneInput}
+                        onChange={(e) => setStkPhoneInput(e.target.value)}
+                        autoFocus
+                      />
+                      <button
+                        className="btn small"
+                        disabled={busy || !stkPhoneInput.trim()}
+                        onClick={async () => {
+                          setError('');
+                          const amount = toMinor(row.amount);
+                          if (amount <= 0) {
+                            setError('Enter an amount before sending STK push.');
+                            return;
+                          }
+                          setBusy(true);
+                          let tx: any;
+                          try {
+                            const merchantReference = `POS-${Date.now()}`;
+                            tx = await window.posApi.initiateMpesaStkPush({
+                              amountMinor: amount,
+                              phone: stkPhoneInput.trim(),
+                              merchantReference,
+                            });
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : String(err));
+                            setBusy(false);
+                            return;
+                          }
+                          setBusy(false);
+                          setStkPromptRow(null);
+                          setStkPhoneInput('');
+                          setError('STK push sent. Waiting for confirmation...');
+                          (async () => {
+                            let confirmed: any = tx;
+                            for (let i = 0; i < 30; i++) {
+                              await new Promise((r) => setTimeout(r, 1000));
+                              try {
+                                const next = await window.posApi.getMpesaPaymentStatus(tx.providerReference || tx.id);
+                                if (next) confirmed = next;
+                                if (next && (next.status === 'SUCCESS' || next.status === 'FAILED')) break;
+                              } catch {
+                                // Keep polling; transient errors should not abort.
+                              }
+                            }
+                            if (confirmed?.status === 'SUCCESS') {
+                              updateRow(row.key, { ref: confirmed.mpesaReceipt || confirmed.providerReference });
+                              setError('');
+                            } else if (confirmed?.status === 'FAILED') {
+                              setError('STK push failed or was cancelled.');
+                            } else {
+                              setError('STK push sent. Payment not yet confirmed; enter the M-Pesa receipt manually.');
+                              if (confirmed?.providerReference) updateRow(row.key, { ref: confirmed.providerReference });
+                            }
+                          })();
+                        }}
+                      >
+                        Send
+                      </button>
+                      <button
+                        className="btn small"
+                        onClick={() => { setStkPromptRow(null); setStkPhoneInput(''); }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      className="btn small"
+                      disabled={busy}
+                      onClick={() => { setStkPromptRow(row.key); setStkPhoneInput(''); }}
+                      title="Send M-Pesa STK push"
+                    >
+                      STK push
+                    </button>
+                  )
+                )}
               <button className="btn small" onClick={() => fillExact(row.key)} title="Fill remaining amount">
                 Exact
               </button>
