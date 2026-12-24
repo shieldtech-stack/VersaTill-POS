@@ -1324,7 +1324,7 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
 }
 
 export function transferTableTag(orderId: string, newTableTag: string | null, managerPin?: string): OrderDetail {
-  requirePermissionPin(managerPin ?? '', 'order.void', 'transfer a table');
+  // Transferring a table tag is a routine restaurant operation; no manager PIN required.
   const db = getDb();
   // Conflict policy: re-check order state inside the transaction (WO-VT-044).
   // If the order was voided, completed or removed since the request started, reject.

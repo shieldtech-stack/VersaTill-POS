@@ -17,3 +17,4 @@ import './setup.test';
 import './capabilities.test';
 import './payhero.test';
 import './serials.test';
+import './restaurant.test';
