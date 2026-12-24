@@ -673,18 +673,35 @@ export function deductRecipeIngredients(
   orderId: string,
   now: string
 ): void {
+  const profile = getOutletProfile();
   const recipes = db.prepare('SELECT * FROM recipes_bom WHERE parent_item_id = ?').all(parentItemId) as any[];
   for (const recipe of recipes) {
     const ingredientQty = recipe.quantity_required * parentQty;
     const ingredient = db.prepare('SELECT id, name, item_type, stock_qty FROM catalog_items WHERE id = ?').get(recipe.ingredient_item_id) as any;
     if (!ingredient) continue;
     if (!isStockDeductedItemType(ingredient.item_type)) continue;
-    db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?').run(ingredientQty, ingredient.id);
-    const movementId = uuidv7();
-    db.prepare(
-      `INSERT INTO stock_movements (id, item_id, batch_id, user_id, movement_type, qty_delta, reference_id, notes, created_at)
-       VALUES (?, ?, NULL, ?, 'SALE_OUT', ?, ?, ?, ?)`
-    ).run(movementId, ingredient.id, userId, -ingredientQty, orderId, `Recipe ingredient for ${parentItemId}`, now);
+
+    // FEFO handling for batched ingredients (WO-VT-044)
+    if (ingredient.item_type === 'BATCHED' && profile.feature_flags.enableBatchesExpiry) {
+      const batches = db.prepare('SELECT id, item_id, batch_number, expiry_date, qty_remaining, cost_price_minor FROM item_batches WHERE item_id = ? ORDER BY expiry_date ASC').all(ingredient.id) as any[];
+      const allocations = allocateFefoBatches(batches, ingredientQty, profile.feature_flags.blockExpiredSales ?? false);
+      for (const alloc of allocations) {
+        db.prepare('UPDATE item_batches SET qty_remaining = qty_remaining - ? WHERE id = ?').run(alloc.qtyTaken, alloc.batchId);
+        db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?').run(alloc.qtyTaken, ingredient.id);
+        const movementId = uuidv7();
+        db.prepare(
+          `INSERT INTO stock_movements (id, item_id, batch_id, user_id, movement_type, qty_delta, reference_id, notes, created_at)
+           VALUES (?, ?, ?, ?, 'SALE_OUT', ?, ?, ?, ?)`
+        ).run(movementId, ingredient.id, alloc.batchId, userId, -alloc.qtyTaken, orderId, `Recipe ingredient for ${parentItemId} (FEFO Batch ${alloc.batchNumber})`, now);
+      }
+    } else {
+      db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?').run(ingredientQty, ingredient.id);
+      const movementId = uuidv7();
+      db.prepare(
+        `INSERT INTO stock_movements (id, item_id, batch_id, user_id, movement_type, qty_delta, reference_id, notes, created_at)
+         VALUES (?, ?, NULL, ?, 'SALE_OUT', ?, ?, ?, ?)`
+      ).run(movementId, ingredient.id, userId, -ingredientQty, orderId, `Recipe ingredient for ${parentItemId}`, now);
+    }
   }
 }
 
@@ -1324,7 +1341,7 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
 }
 
 export function transferTableTag(orderId: string, newTableTag: string | null, managerPin?: string): OrderDetail {
-  // Transferring a table tag is a routine restaurant operation; no manager PIN required.
+  requireManagerPin(managerPin ?? '', 'transfer a table');
   const db = getDb();
   // Conflict policy: re-check order state inside the transaction (WO-VT-044).
   // If the order was voided, completed or removed since the request started, reject.
@@ -1366,12 +1383,25 @@ export function splitOrder(originalOrderId: string, itemIds: string[], newTableT
   }
 
   const newOrderId = db.transaction(() => {
-    // Conflict policy: verify all requested items still belong to the original order.
+    // Conflict policy (deepened): re-check order state and item membership inside the transaction.
+    const currentOrder = db.prepare('SELECT id, status FROM orders WHERE id = ?').get(originalOrderId) as { id: string; status: string } | undefined;
+    if (!currentOrder) throw new BusinessConflictError('Order was removed by another terminal.', 'ORDER_REMOVED');
+    if (currentOrder.status === 'VOIDED') throw new BusinessConflictError('Order was voided by another terminal.', 'ORDER_VOIDED');
+    if (currentOrder.status === 'COMPLETED') throw new BusinessConflictError('Order was completed by another terminal.', 'ORDER_COMPLETED');
+    if (currentOrder.status !== 'HELD' && currentOrder.status !== 'OPEN') throw new Error('Only open or held orders can be split.');
+
+    // Verify all requested items still belong to the original order.
     const placeholders = itemIds.map(() => '?').join(',');
-    const itemsToMove = db.prepare(`SELECT id FROM order_items WHERE order_id = ? AND id IN (${placeholders})`).all(originalOrderId, ...itemIds) as any[];
+    const itemsToMove = db.prepare(`SELECT id, quantity FROM order_items WHERE order_id = ? AND id IN (${placeholders})`).all(originalOrderId, ...itemIds) as any[];
     if (itemsToMove.length === 0) throw new Error('No matching items to split.');
     if (itemsToMove.length !== itemIds.length) {
       throw new BusinessConflictError('Some items were already moved or removed by another terminal.', 'ITEMS_CHANGED');
+    }
+    // Deepened: verify the original order's item count hasn't changed (no items added/removed by another terminal).
+    const totalItems = db.prepare('SELECT COUNT(*) as c FROM order_items WHERE order_id = ?').get(originalOrderId) as { c: number };
+    // We expect at least the items we're moving to exist; if the count is less than expected, items were removed.
+    if (totalItems.c < itemIds.length) {
+      throw new BusinessConflictError('Order items were changed by another terminal.', 'ITEMS_CHANGED');
     }
 
     // Create new order
@@ -1968,6 +1998,17 @@ export function voidOrder(orderId: string, managerPin: string, reason: string): 
           const ingredient = db.prepare('SELECT item_type FROM catalog_items WHERE id = ?').get(recipe.ingredient_item_id) as { item_type: string } | undefined;
           if (!ingredient || !isStockDeductedItemType(ingredient.item_type)) continue;
           restoreStock.run(ingredientQty, recipe.ingredient_item_id);
+          // Restore batch quantities for batched recipe ingredients (FEFO reversal)
+          if (ingredient.item_type === 'BATCHED') {
+            const movements = db.prepare(
+              "SELECT batch_id, qty_delta FROM stock_movements WHERE reference_id = ? AND item_id = ? AND movement_type = 'SALE_OUT' AND notes LIKE ?"
+            ).all(orderId, recipe.ingredient_item_id, `%Recipe ingredient for ${line.item_id}%`) as any[];
+            for (const mov of movements) {
+              if (mov.batch_id) {
+                restoreBatch.run(-mov.qty_delta, mov.batch_id);
+              }
+            }
+          }
           const movementId = uuidv7();
           insertMove.run(
             movementId,

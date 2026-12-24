@@ -174,8 +174,27 @@ test('transferTableTag changes table on held order', () => {
 
   assert.equal(parked.order.table_tag, 'T1');
 
-  const transferred = repo.transferTableTag(parked.order.id, 'T2');
+  const transferred = repo.transferTableTag(parked.order.id, 'T2', '1234');
   assert.equal(transferred.order.table_tag, 'T2');
+  teardown(dir, db);
+});
+
+test('transferTableTag requires manager PIN', () => {
+  const { dir, db, repo } = setupDb();
+  const user = repo.verifyUserPin('1234');
+  repo.updateBusinessCapabilities(['RETAIL', 'RESTAURANT'], '1234');
+  const shift = repo.openShift(user.id, 0);
+
+  const item = db.prepare("SELECT id FROM catalog_items WHERE item_type='STOCKED' LIMIT 1").get() as { id: string };
+
+  const parked = repo.parkOrder({
+    user_id: user.id,
+    table_tag: 'T1',
+    items: [{ item_id: item.id, quantity: 1, discount_minor: 0 }],
+  });
+
+  assert.throws(() => repo.transferTableTag(parked.order.id, 'T2'), /Manager PIN required/);
+  assert.throws(() => repo.transferTableTag(parked.order.id, 'T2', '1111'), /Manager PIN required/);
   teardown(dir, db);
 });
 
