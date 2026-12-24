@@ -24,12 +24,15 @@ import type {
   LocalServerRegistrationInput,
   LocalServerTestInput,
   SyncConfig,
+  CompleteSetupInput,
+  SetupDraft,
+  BusinessProfileInput,
   TerminalPresence,
   VerticalPreset,
 } from '../src/shared/types';
 import { closeDb, getDb, getDbPath } from './db/database';
 import { runMigrations } from './db/schema';
-import { seedIfEmpty } from './db/seed';
+import { completeSetup, getSetupStatus, saveSetupDraft } from './setup/setupController';
 import { getTerminalName, setTerminalName } from './db/settings';
 import * as repo from './db/repositories';
 import {
@@ -154,6 +157,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:updateBusinessCapabilities', (_e, capabilities: import('../src/shared/types').BusinessCapability[], managerPin?: string) =>
     repo.updateBusinessCapabilities(capabilities, managerPin)
   );
+  ipcMain.handle('pos:updateBusinessProfile', (_e, input: BusinessProfileInput, managerPin?: string) =>
+    repo.updateBusinessProfile(input, managerPin)
+  );
+  ipcMain.handle('pos:getSetupStatus', () => getSetupStatus());
+  ipcMain.handle('pos:saveSetupDraft', (_e, draft: Partial<SetupDraft>) => saveSetupDraft(draft));
+  ipcMain.handle('pos:completeSetup', (_e, input: CompleteSetupInput) => completeSetup(input));
   ipcMain.handle('pos:listUsers', () => repo.listUsers());
   ipcMain.handle('pos:verifyPin', (_e, pin: string) => repo.verifyUserPin(pin));
   ipcMain.handle('pos:getActiveShift', () =>
@@ -387,7 +396,8 @@ app.whenReady().then(async () => {
   try {
     const db = getDb();
     runMigrations(db);
-    seedIfEmpty(db);
+    // A fresh database is configured through the first-run setup wizard.
+    // Existing databases keep their data and skip setup.
     registerIpcHandlers();
     startSyncWorker();
     // The local server is off by default. A failed start is kept in the status

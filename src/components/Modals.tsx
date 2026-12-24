@@ -3,6 +3,7 @@ import { usePosStore } from '../store/posStore';
 import { formatKes } from '../shared/pricing';
 import { isStockDeductedItemType } from '../shared/rules';
 import type {
+  BusinessCapability,
   BackupFileInfo,
   BackupStatus,
   CashMethod,
@@ -1843,7 +1844,7 @@ export function ShiftHandoverGate() {
 /* -------------------------------------------------------------------------- */
 
 type PrinterKind = 'receipt' | 'kitchen' | 'bar';
-type SettingsTab = PrinterKind | 'sync' | 'tax' | 'terminal' | 'local';
+type SettingsTab = PrinterKind | 'sync' | 'tax' | 'terminal' | 'local' | 'business';
 
 function PrinterSettingsPane({
   kind,
@@ -1971,6 +1972,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [defaultTaxMode, setDefaultTaxMode] = useState<TaxMode>('INCLUSIVE');
   const [defaultVatRateBps, setDefaultVatRateBps] = useState(1600);
   const [terminalName, setTerminalName] = useState('TILL-01');
+  const [bizName, setBizName] = useState('');
+  const [bizBranch, setBizBranch] = useState('');
+  const [bizPhone, setBizPhone] = useState('');
+  const [bizTaxPin, setBizTaxPin] = useState('');
+  const [bizCurrency, setBizCurrency] = useState('KES');
+  const [bizHeader, setBizHeader] = useState('');
+  const [bizFooter, setBizFooter] = useState('');
+  const [bizCaps, setBizCaps] = useState<BusinessCapability[]>([]);
   const [localCfg, setLocalCfg] = useState<LocalServerConfig | null>(null);
   const [localStatus, setLocalStatus] = useState<LocalServerStatus | null>(null);
   const [localClient, setLocalClient] = useState<LocalClientConfig | null>(null);
@@ -2003,6 +2012,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       setVatRegistered(profile.feature_flags.vatRegistered ?? true);
       setDefaultTaxMode(profile.feature_flags.defaultTaxMode ?? 'INCLUSIVE');
       setDefaultVatRateBps(profile.feature_flags.defaultVatRateBps ?? 1600);
+    }
+    if (profile) {
+      setBizName(profile.business_name ?? '');
+      setBizBranch(profile.branch_name ?? '');
+      setBizPhone(profile.phone ?? '');
+      setBizTaxPin(profile.tax_pin ?? '');
+      setBizCurrency(profile.currency_code ?? 'KES');
+      setBizHeader(profile.receipt_header ?? '');
+      setBizFooter(profile.receipt_footer ?? '');
+      setBizCaps((profile.capabilities ?? []) as BusinessCapability[]);
     }
   }, [profile]);
 
@@ -2222,6 +2241,40 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     }
   }
 
+  async function saveBusinessProfile() {
+    setMessage('');
+    setError('');
+    const managerPin = window.prompt('Manager PIN required to change the business profile');
+    if (!managerPin) return;
+    try {
+      const saved = await window.posApi.updateBusinessProfile(
+        {
+          business_name: bizName,
+          branch_name: bizBranch,
+          phone: bizPhone,
+          tax_pin: bizTaxPin,
+          currency_code: bizCurrency,
+          receipt_header: bizHeader,
+          receipt_footer: bizFooter,
+          capabilities: bizCaps,
+        },
+        managerPin
+      );
+      await usePosStore.getState().bootstrap();
+      setBizName(saved.business_name);
+      setBizBranch(saved.branch_name);
+      setBizPhone(saved.phone);
+      setBizTaxPin(saved.tax_pin);
+      setBizCurrency(saved.currency_code);
+      setBizHeader(saved.receipt_header);
+      setBizFooter(saved.receipt_footer);
+      setBizCaps(saved.capabilities as BusinessCapability[]);
+      setMessage('Business profile saved.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function saveTerminalName() {
     setMessage('');
     setError('');
@@ -2293,6 +2346,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     ['receipt', 'Receipt printer'],
     ['kitchen', 'Kitchen printer'],
     ['bar', 'Bar printer'],
+    ['business', 'Business profile'],
     ['tax', 'VAT & Tax'],
     ['terminal', 'Terminal'],
     ['local', 'Business server'],
@@ -2354,6 +2408,60 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 onChange={(next) => updatePrinter('bar', next)}
                 onSave={() => savePrinter('bar')}
               />
+            )}
+            {tab === 'business' && (
+              <div className="card" style={{ margin: 0 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Business profile</h3>
+                <label className="field-label" htmlFor="biz-name">Business name</label>
+                <input id="biz-name" className="input" value={bizName} onChange={(e) => setBizName(e.target.value)} />
+                <label className="field-label" htmlFor="biz-branch">Branch name</label>
+                <input id="biz-branch" className="input" value={bizBranch} onChange={(e) => setBizBranch(e.target.value)} />
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div>
+                    <label className="field-label" htmlFor="biz-phone">Phone</label>
+                    <input id="biz-phone" className="input" value={bizPhone} onChange={(e) => setBizPhone(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="biz-tax-pin">KRA PIN</label>
+                    <input id="biz-tax-pin" className="input" value={bizTaxPin} onChange={(e) => setBizTaxPin(e.target.value)} />
+                  </div>
+                </div>
+                <label className="field-label" htmlFor="biz-currency" style={{ marginTop: 8 }}>Currency code (3 letters)</label>
+                <input
+                  id="biz-currency"
+                  className="input"
+                  style={{ width: 120 }}
+                  value={bizCurrency}
+                  maxLength={3}
+                  onChange={(e) => setBizCurrency(e.target.value.toUpperCase())}
+                />
+                <label className="field-label" htmlFor="biz-header" style={{ marginTop: 8 }}>Receipt header line</label>
+                <input id="biz-header" className="input" value={bizHeader} onChange={(e) => setBizHeader(e.target.value)} />
+                <label className="field-label" htmlFor="biz-footer" style={{ marginTop: 8 }}>Receipt footer line</label>
+                <input id="biz-footer" className="input" value={bizFooter} onChange={(e) => setBizFooter(e.target.value)} />
+                <label className="field-label" style={{ marginTop: 8 }}>Business capabilities</label>
+                <div style={{ display: 'grid', gap: 4 }}>
+                  {(['RETAIL', 'RESTAURANT', 'PHARMACY', 'SALON', 'SERVICES', 'ELECTRONICS', 'CYBER'] as BusinessCapability[]).map((cap) => (
+                    <label key={cap} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={bizCaps.includes(cap)}
+                        onChange={(e) =>
+                          setBizCaps((prev) =>
+                            e.target.checked ? [...prev, cap] : prev.filter((c) => c !== cap)
+                          )
+                        }
+                      />
+                      {cap}
+                    </label>
+                  ))}
+                </div>
+                <div style={{ marginTop: 10 }}>
+                  <button className="btn small active" onClick={saveBusinessProfile}>
+                    Save business profile
+                  </button>
+                </div>
+              </div>
             )}
             {tab === 'tax' && (
               <div className="card" style={{ margin: 0 }}>

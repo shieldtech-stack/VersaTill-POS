@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { usePosStore } from '../store/posStore';
 import FullScreenButton from './FullScreenButton';
 
-export default function LoginScreen() {
+export default function LoginScreen({ showDemoHints = true }: { showDemoHints?: boolean }) {
   const loginWithPin = usePosStore((s) => s.loginWithPin);
   const profile = usePosStore((s) => s.profile);
   const users = usePosStore((s) => s.users);
@@ -17,7 +17,7 @@ export default function LoginScreen() {
     try {
       const user = await loginWithPin(value);
       if (!user) {
-        setError('Invalid PIN. Check the demo PINs below.');
+        setError(showDemoHints ? 'Invalid PIN. Check the demo PINs below.' : 'Invalid PIN. Try again.');
         setPin('');
       }
     } catch (err) {
@@ -81,15 +81,17 @@ export default function LoginScreen() {
 
         {error && <div className="error-text">{error}</div>}
 
-        <div className="login-hint">
-          <div style={{ marginBottom: 4 }}>Demo staff PINs:</div>
-          {users.map((u) => (
-            <span key={u.id} className="badge" style={{ margin: 2 }}>
-              {u.full_name} ({u.role})
-            </span>
-          ))}
-          <div style={{ marginTop: 6, fontSize: 12 }}>Manager 1234 • Cashier 1111 • Pharmacist 2222 • Stylist 3333 / 4444</div>
-        </div>
+        {showDemoHints && (
+          <div className="login-hint">
+            <div style={{ marginBottom: 4 }}>Demo staff PINs:</div>
+            {users.map((u) => (
+              <span key={u.id} className="badge" style={{ margin: 2 }}>
+                {u.full_name} ({u.role})
+              </span>
+            ))}
+            <div style={{ marginTop: 6, fontSize: 12 }}>Manager 1234 • Cashier 1111 • Pharmacist 2222 • Stylist 3333 / 4444</div>
+          </div>
+        )}
       </div>
     </div>
   );

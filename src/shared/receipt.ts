@@ -65,6 +65,7 @@ export function buildReceiptHtml(
   <h1>${esc(profile.business_name)}</h1>
   <div class="sub">${esc(profile.branch_name)}</div>
   <div class="sub">${esc(profile.phone)}</div>
+  ${profile.receipt_header ? `<div class="sub">${esc(profile.receipt_header)}</div>` : ''}
   ${profile.tax_pin ? `<div class="sub">PIN: ${esc(profile.tax_pin)}</div>` : ''}
   <div class="sep"></div>
   <div class="meta row"><span>Receipt</span><span>${esc(order.order_number)}</span></div>
@@ -83,7 +84,7 @@ export function buildReceiptHtml(
   ${paymentRows}
   ${order.change_minor > 0 ? `<div class="row"><span>Change</span><span>${formatKes(order.change_minor)}</span></div>` : ''}
   <div class="sep"></div>
-  <div class="center">Thank you for shopping with us!</div>
+  ${profile.receipt_footer ? `<div class="center">${esc(profile.receipt_footer)}</div>` : ''}
   ${options?.reprint ? '<div class="stamp">*** REPRINT ***</div>' : ''}
   ${options?.provisionalFiscal ? '<div class="stamp">FISCAL_PENDING - provisional receipt</div>' : ''}
 </body></html>`;

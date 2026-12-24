@@ -236,6 +236,15 @@ Limits to know:
 - **What is not claimed**: there are no remote backup, reporting or support endpoints yet. Cloud sync is one-way best effort for reporting; it is not a failover or a live copy of the till database.
 - **Old settings**: a till with the earlier `sync_config` setting keeps working. The old setting is read as the cloud sync remote feature.
 
+### First-run setup
+
+- A fresh installation with no business profile shows the **first-run setup wizard** before login. It creates the business profile, starter categories, terminal name, receipt printer basics and the owner account. No demo users or catalogue items are created.
+- Setup works offline. Each step saves a draft in settings, so setup can resume after an interruption. The final step runs in one database transaction; if it fails, nothing is saved.
+- Business types can be combined (retail, restaurant, pharmacy, salon). Feature flags and starter categories merge for the selected types.
+- The owner account is a Manager with a 4 to 8 digit PIN. Demo PIN hints are shown only on installations created from the demo seed.
+- Existing databases keep their data and skip setup. A Manager can change business details later in **Settings -> Business profile**.
+- Currency is stored in the profile; amount labels still use KES formatting in this version.
+
 ### Backup and restore
 
 - **Backups folder**: `%APPDATA%/versatill-pos/backups` on Windows (a `backups` folder next to the till database on other systems).

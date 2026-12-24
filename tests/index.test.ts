@@ -13,3 +13,4 @@ import './terminalRouting.test';
 import './syncConsistency.test';
 import './recovery.test';
 import './remoteServices.test';
+import './setup.test';

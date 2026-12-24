@@ -19,6 +19,7 @@ import type {
   OrderRecord,
   OrderStatus,
   OutletProfile,
+  BusinessProfileInput,
   ParkOrderRequest,
   PaymentRecord,
   Shift,
@@ -49,6 +50,12 @@ import {
 import { getDb, uuidv7 } from './database';
 import { enqueueOutbox, enqueueCustomerLedgerEvent } from './outbox';
 import { PRESET_BUSINESS_NAMES, PRESET_FLAGS, seedIfEmpty, verifyPinHash } from './seed';
+import {
+  mergePresetFeatureFlags,
+  normalizeBusinessTypes,
+  normalizeCurrencyCode,
+  primaryPresetFromTypes,
+} from '../../src/shared/setupRules';
 import { getTerminalName } from './settings';
 
 interface RawOutletProfile {
@@ -59,6 +66,8 @@ interface RawOutletProfile {
   tax_pin: string;
   phone: string;
   currency_code: string;
+  receipt_header: string;
+  receipt_footer: string;
   vertical_preset: VerticalPreset;
   capabilities_json: string;
   config_version: number;
@@ -77,6 +86,8 @@ export function getOutletProfile(): OutletProfile {
     tax_pin: row.tax_pin,
     phone: row.phone,
     currency_code: row.currency_code,
+    receipt_header: row.receipt_header ?? '',
+    receipt_footer: row.receipt_footer ?? '',
     vertical_preset: row.vertical_preset,
     capabilities: (() => {
       try {
@@ -156,6 +167,51 @@ export function updateBusinessCapabilities(capabilities: string[], managerPin?: 
       now
     );
   })();
+  return getOutletProfile();
+}
+
+export function updateBusinessProfile(input: BusinessProfileInput, managerPin?: string): OutletProfile {
+  requirePermissionPin(managerPin ?? '', 'settings.manage', 'change the business profile');
+  const db = getDb();
+  const current = getOutletProfile();
+  const businessName = String(input?.business_name ?? '').trim();
+  if (!businessName) throw new Error('Business name is required.');
+  if (businessName.length > 80) throw new Error('Business name must be 80 characters or less.');
+  const currency = normalizeCurrencyCode(input?.currency_code);
+  const rawCapabilities =
+    Array.isArray(input?.capabilities) && input.capabilities.length > 0
+      ? input.capabilities
+      : current.capabilities;
+  const config = normalizeBusinessConfig({ version: current.config_version + 1, capabilities: rawCapabilities });
+  const presetTypes = normalizeBusinessTypes(config.capabilities);
+  const preset = presetTypes.length > 0 ? primaryPresetFromTypes(presetTypes) : current.vertical_preset;
+  const flags = mergePresetFeatureFlags(presetTypes.length > 0 ? presetTypes : [current.vertical_preset], PRESET_FLAGS, {
+    vatRegistered: current.feature_flags.vatRegistered,
+    defaultTaxMode: current.feature_flags.defaultTaxMode,
+    defaultVatRateBps: current.feature_flags.defaultVatRateBps,
+  });
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE outlet_profile SET
+       business_name = ?, branch_name = ?, phone = ?, tax_pin = ?, currency_code = ?,
+       receipt_header = ?, receipt_footer = ?, vertical_preset = ?, capabilities_json = ?,
+       feature_flags_json = ?, config_version = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    businessName,
+    String(input?.branch_name ?? '').trim().slice(0, 80),
+    String(input?.phone ?? '').trim().slice(0, 40),
+    String(input?.tax_pin ?? '').trim().slice(0, 40),
+    currency,
+    String(input?.receipt_header ?? '').trim().slice(0, 200),
+    String(input?.receipt_footer ?? '').trim().slice(0, 200),
+    preset,
+    JSON.stringify(config.capabilities),
+    JSON.stringify(flags),
+    config.version,
+    now,
+    current.id
+  );
   return getOutletProfile();
 }
 

@@ -44,11 +44,57 @@ export interface OutletProfile {
   tax_pin: string;
   phone: string;
   currency_code: string;
+  receipt_header: string;
+  receipt_footer: string;
   vertical_preset: VerticalPreset;
   capabilities: BusinessCapability[];
   config_version: number;
   feature_flags: FeatureFlags;
   updated_at: string;
+}
+
+export interface SetupDraft {
+  step: number;
+  business_name: string;
+  branch_name: string;
+  phone: string;
+  tax_pin: string;
+  business_types: VerticalPreset[];
+  currency_code: string;
+  vat_registered: boolean;
+  default_tax_mode: TaxMode;
+  default_vat_rate_bps: number;
+  receipt_header: string;
+  receipt_footer: string;
+  terminal_name: string;
+  printer_mode: PrinterMode;
+  printer_host: string;
+  printer_port: number;
+  printer_paper_width: 32 | 42;
+  owner_full_name: string;
+  owner_username: string;
+}
+
+export interface SetupStatus {
+  needs_setup: boolean;
+  completed_at: string | null;
+  draft: SetupDraft | null;
+}
+
+export interface CompleteSetupInput extends Omit<SetupDraft, 'step'> {
+  owner_pin: string;
+  owner_pin_confirm: string;
+}
+
+export interface BusinessProfileInput {
+  business_name: string;
+  branch_name: string;
+  phone: string;
+  tax_pin: string;
+  currency_code: string;
+  receipt_header: string;
+  receipt_footer: string;
+  capabilities: BusinessCapability[];
 }
 
 export interface User {
@@ -871,6 +917,10 @@ export interface PosApi {
   switchVerticalPreset: (preset: VerticalPreset, businessName?: string, managerPin?: string) => Promise<OutletProfile>;
   setVatConfig: (vatRegistered: boolean, defaultTaxMode: TaxMode, defaultVatRateBps: number, managerPin?: string) => Promise<OutletProfile>;
   updateBusinessCapabilities: (capabilities: BusinessCapability[], managerPin?: string) => Promise<OutletProfile>;
+  updateBusinessProfile: (input: BusinessProfileInput, managerPin?: string) => Promise<OutletProfile>;
+  getSetupStatus: () => Promise<SetupStatus>;
+  saveSetupDraft: (draft: Partial<SetupDraft>) => Promise<SetupStatus>;
+  completeSetup: (input: CompleteSetupInput) => Promise<SetupStatus>;
   listUsers: () => Promise<User[]>;
   verifyPin: (pin: string) => Promise<User | null>;
   getActiveShift: () => Promise<Shift | null>;

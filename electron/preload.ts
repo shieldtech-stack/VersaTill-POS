@@ -42,6 +42,13 @@ const posApi: PosApi = {
     ipcRenderer.invoke('pos:setVatConfig', vatRegistered, defaultTaxMode, defaultVatRateBps, managerPin),
   updateBusinessCapabilities: (capabilities: import('../src/shared/types').BusinessCapability[], managerPin?: string) =>
     ipcRenderer.invoke('pos:updateBusinessCapabilities', capabilities, managerPin),
+  updateBusinessProfile: (input: import('../src/shared/types').BusinessProfileInput, managerPin?: string) =>
+    ipcRenderer.invoke('pos:updateBusinessProfile', input, managerPin),
+  getSetupStatus: () => ipcRenderer.invoke('pos:getSetupStatus'),
+  saveSetupDraft: (draft: Partial<import('../src/shared/types').SetupDraft>) =>
+    ipcRenderer.invoke('pos:saveSetupDraft', draft),
+  completeSetup: (input: import('../src/shared/types').CompleteSetupInput) =>
+    ipcRenderer.invoke('pos:completeSetup', input),
   listUsers: () => ipcRenderer.invoke('pos:listUsers'),
   verifyPin: (pin: string) => ipcRenderer.invoke('pos:verifyPin', pin),
   getActiveShift: () => ipcRenderer.invoke('pos:getActiveShift'),

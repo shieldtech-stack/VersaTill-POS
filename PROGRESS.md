@@ -13,7 +13,7 @@ This report tracks the code in this repository against the phased roadmap in [Ve
 | Phase 2 | Hardware, offline sync, cloud portal | Mostly done; RS-232 scale and USB ESC/POS printers open |
 | Phase 3 | Payments and fiscal compliance | In progress: split tender and customer credit/debtors done; local business server foundation (WO-VT-030), shared transaction authority (WO-VT-031), ledger/stock event consistency (WO-VT-032) and local server recovery (WO-VT-033) and the optional remote services boundary (WO-VT-034) done; M-Pesa Daraja and eTIMS not started |
 | Phase 4 | Vertical extension modules | Partly done: pharmacy FEFO, controlled-drug gate, kitchen tickets, staff commission; floor plan, modifiers, recipes, appointments, LAN sync not started |
-| Phase 5 | Hardening and launch | Not started: setup wizard, packaging, backups, load tests, KRA certification |
+| Phase 5 | Hardening and launch | In progress: first-run setup wizard done (WO-VT-040); packaging, load tests, KRA certification not started |
 
 ## What is built
 
@@ -204,6 +204,16 @@ Not started:
 - Added `tests/remoteServices.test.ts` (3 tests): local sale, refund and Z-report work with fetch blocked and remote off (outbox keeps events, manual sync and worker send nothing); unreachable remote endpoint records sync errors while checkout, refund and Z-report still succeed; URL/token/https validation, token hidden from status, unbuilt features cannot be enabled, LAN config unchanged, and legacy `sync_config` is read.
 - README: added **Remote services boundary** and updated the cloud sync section, settings path and cloud server token note.
 - Known limits: off-site backup, remote reporting and support access exist only as named capabilities; nothing is sent for them. Cloud sync uses bearer tokens over https for remote hosts; there is no per-device key rotation or field-level redaction beyond what the outbox already sends. The updated Remote services tab was not viewed on screen.
+
+## Recent changes (WO-VT-040)
+
+- Added first-run setup wizard for fresh installations. A database without an outlet profile shows the wizard before login. Existing databases keep their data and skip setup. No demo users or catalogue items are seeded for new installations.
+- Setup has five steps: business profile and business types, tax settings, receipt and terminal with receipt printer basics, owner account, and review. Each step saves a draft in `app_settings` (`setup_state`), so setup can resume after an interruption. Completion runs in one SQLite transaction and stores `setup_completed_at`; if it fails, nothing is saved.
+- Combined business types are supported: selecting RETAIL, RESTAURANT, PHARMACY and SALON merges their feature flags and creates starter categories for each selected type. Business types and capabilities can be changed later by a Manager in Settings -> Business profile.
+- Added `receipt_header` and `receipt_footer` columns to `outlet_profile` (migration for older databases) and used them in the HTML and ESC/POS receipts.
+- Added `getSetupStatus`, `saveSetupDraft`, `completeSetup`, `updateBusinessProfile` IPC/preload methods and `SetupWizard.tsx`. The owner account is a Manager with a 4 to 8 digit PIN. Demo PIN hints are hidden after a wizard-created installation.
+- Added `tests/setup.test.ts` (3 tests): fresh setup without demo data, resume-safe draft, combined types, owner login, printer and terminal settings, receipt header/footer, re-run protection; existing seeded database skips setup; authorised update of the business profile and permission checks. Test count is 129 passing.
+- Known limits: currency is stored in the profile but amount labels still use KES formatting; starter categories only, no starter catalogue items; full capability management is WO-VT-041.
 
 ## Recommended next steps
 

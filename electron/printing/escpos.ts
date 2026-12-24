@@ -120,6 +120,7 @@ export function buildReceiptEscPos(
   if (profile.business_name.length <= 20) b.doubleSize(true);
   b.text(profile.business_name).doubleSize(false).bold(false);
   b.text(profile.branch_name).text(profile.phone);
+  if (profile.receipt_header) b.text(profile.receipt_header);
   if (profile.tax_pin) b.text(`PIN: ${profile.tax_pin}`);
 
   b.left().separator();
@@ -158,7 +159,8 @@ export function buildReceiptEscPos(
   }
   if (order.change_minor > 0) b.row('Change', formatKes(order.change_minor));
 
-  b.separator().center().text('Thank you for shopping with us!');
+  b.separator();
+  if (profile.receipt_footer) b.center().text(profile.receipt_footer);
   if (options.reprint) b.text('*** REPRINT ***');
   if (options.qrData) b.feed(1).qr(options.qrData);
   b.left().feed(3).cut();

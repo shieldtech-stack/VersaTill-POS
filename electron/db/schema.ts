@@ -24,6 +24,8 @@ export function runMigrations(db: Database.Database): void {
       capabilities_json TEXT NOT NULL DEFAULT '[]',
       config_version INTEGER NOT NULL DEFAULT 1,
       feature_flags_json TEXT NOT NULL,
+      receipt_header TEXT NOT NULL DEFAULT '',
+      receipt_footer TEXT NOT NULL DEFAULT 'Thank you for shopping with us!',
       updated_at TEXT NOT NULL
     );
 
@@ -327,6 +329,15 @@ export function runMigrations(db: Database.Database): void {
   }
   if (!profileColumns.some((c) => c.name === 'config_version')) {
     db.exec('ALTER TABLE outlet_profile ADD COLUMN config_version INTEGER NOT NULL DEFAULT 1');
+  }
+  // WO-VT-040: receipt text lines on the business profile.
+  if (!profileColumns.some((c) => c.name === 'receipt_header')) {
+    db.exec("ALTER TABLE outlet_profile ADD COLUMN receipt_header TEXT NOT NULL DEFAULT ''");
+  }
+  if (!profileColumns.some((c) => c.name === 'receipt_footer')) {
+    db.exec(
+      "ALTER TABLE outlet_profile ADD COLUMN receipt_footer TEXT NOT NULL DEFAULT 'Thank you for shopping with us!'"
+    );
   }
 
   const profiles = db.prepare('SELECT id, vertical_preset, business_id, capabilities_json, config_version FROM outlet_profile').all() as Array<{
