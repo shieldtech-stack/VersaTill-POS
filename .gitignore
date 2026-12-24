@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-electron/
+cloud-data/
+*.log
+.env
+.env.*
+*.tsbuildinfo

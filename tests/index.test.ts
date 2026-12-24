@@ -1,0 +1,15 @@
+import './rules.test';
+import './migration.test';
+import './nonstock-sale.test';
+import './permissions.test';
+import './returns.test';
+import './stocktake.test';
+import './purchases.test';
+import './uom.test';
+import './cash.test';
+import './parties.test';
+import './localServer.test';
+import './terminalRouting.test';
+import './syncConsistency.test';
+import './recovery.test';
+import './remoteServices.test';
