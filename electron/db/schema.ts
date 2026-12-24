@@ -742,9 +742,9 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_ppt_provider_ref ON payment_provider_transactions(provider_reference);
   `);
 
-  // WO-VT-042: electronics serial numbers and warranty.
+    // WO-VT-042: electronics serial numbers and warranty.
   const catalogColumns2 = db.prepare('PRAGMA table_info(catalog_items)').all() as Array<{ name: string }>;
-  if (!catalogColumns2.some((c) => c.name === 'is_serialized')) {
+   if (!catalogColumns2.some((c) => c.name === 'is_serialized')) {
     db.exec('ALTER TABLE catalog_items ADD COLUMN is_serialized INTEGER NOT NULL DEFAULT 0');
   }
   if (!catalogColumns2.some((c) => c.name === 'warranty_months')) {
@@ -774,6 +774,51 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_serial_units_order ON serial_units(order_id);
   `);
 
+  // WO-VT-044: restaurant modifiers, recipes/BOM and order item modifiers.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS modifier_groups (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      min_select INTEGER NOT NULL DEFAULT 0,
+      max_select INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS modifiers (
+      id TEXT PRIMARY KEY,
+      modifier_group_id TEXT NOT NULL REFERENCES modifier_groups(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      price_delta_minor INTEGER NOT NULL DEFAULT 0,
+      linked_ingredient_item_id TEXT REFERENCES catalog_items(id),
+      linked_ingredient_qty REAL NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_modifiers_group ON modifiers(modifier_group_id);
+    CREATE TABLE IF NOT EXISTS item_modifier_groups (
+      item_id TEXT NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+      modifier_group_id TEXT NOT NULL REFERENCES modifier_groups(id) ON DELETE CASCADE,
+      PRIMARY KEY (item_id, modifier_group_id)
+    );
+    CREATE TABLE IF NOT EXISTS recipes_bom (
+      id TEXT PRIMARY KEY,
+      parent_item_id TEXT NOT NULL REFERENCES catalog_items(id) ON DELETE CASCADE,
+      ingredient_item_id TEXT NOT NULL REFERENCES catalog_items(id),
+      quantity_required REAL NOT NULL,
+      uom_id TEXT REFERENCES units_of_measure(id),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_recipes_parent ON recipes_bom(parent_item_id);
+    CREATE TABLE IF NOT EXISTS order_item_modifiers (
+      id TEXT PRIMARY KEY,
+      order_item_id TEXT NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+      modifier_id TEXT REFERENCES modifiers(id),
+      modifier_name TEXT NOT NULL,
+      price_delta_minor INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_oim_order_item ON order_item_modifiers(order_item_id);
+  `);
+
   // Migration version tracking.
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`);
   const currentVersion = (db.prepare('SELECT MAX(version) as v FROM schema_migrations').get() as { v: number | null })?.v ?? 0;
@@ -791,5 +836,8 @@ export function runMigrations(db: Database.Database): void {
   }
   if (currentVersion < 6) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(6, new Date().toISOString());
+  }
+  if (currentVersion < 7) {
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(7, new Date().toISOString());
   }
 }

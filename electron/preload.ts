@@ -98,6 +98,22 @@ const posApi: PosApi = {
   cancelStocktake: (sessionId: string, userId?: string) => ipcRenderer.invoke('pos:cancelStocktake', sessionId, userId),
   getStocktakeDetail: (sessionId: string) => ipcRenderer.invoke('pos:getStocktakeDetail', sessionId),
   listStocktakeSessions: () => ipcRenderer.invoke('pos:listStocktakeSessions'),
+  transferTableTag: (orderId: string, newTableTag: string | null, managerPin?: string) => ipcRenderer.invoke('pos:transferTableTag', orderId, newTableTag, managerPin),
+  splitOrder: (originalOrderId: string, itemIds: string[], newTableTag: string | null, userId: string) => ipcRenderer.invoke('pos:splitOrder', originalOrderId, itemIds, newTableTag, userId),
+  // WO-VT-044: modifiers and recipes
+  listModifierGroups: () => ipcRenderer.invoke('pos:listModifierGroups'),
+  createModifierGroup: (input: any, managerPin: string) => ipcRenderer.invoke('pos:createModifierGroup', input, managerPin),
+  updateModifierGroup: (id: string, input: any, managerPin: string) => ipcRenderer.invoke('pos:updateModifierGroup', id, input, managerPin),
+  deleteModifierGroup: (id: string, managerPin: string) => ipcRenderer.invoke('pos:deleteModifierGroup', id, managerPin),
+  listModifiers: (groupId?: string) => ipcRenderer.invoke('pos:listModifiers', groupId),
+  createModifier: (input: any, managerPin: string) => ipcRenderer.invoke('pos:createModifier', input, managerPin),
+  updateModifier: (id: string, input: any, managerPin: string) => ipcRenderer.invoke('pos:updateModifier', id, input, managerPin),
+  deleteModifier: (id: string, managerPin: string) => ipcRenderer.invoke('pos:deleteModifier', id, managerPin),
+  listItemModifierGroups: (itemId: string) => ipcRenderer.invoke('pos:listItemModifierGroups', itemId),
+  setItemModifierGroups: (itemId: string, groupIds: string[], managerPin: string) => ipcRenderer.invoke('pos:setItemModifierGroups', itemId, groupIds, managerPin),
+  listRecipes: (parentItemId?: string) => ipcRenderer.invoke('pos:listRecipes', parentItemId),
+  createRecipe: (input: any, managerPin: string) => ipcRenderer.invoke('pos:createRecipe', input, managerPin),
+  deleteRecipe: (id: string, managerPin: string) => ipcRenderer.invoke('pos:deleteRecipe', id, managerPin),
   createCatalogItem: (input: CatalogItemInput, managerPin: string) =>
     ipcRenderer.invoke('pos:createCatalogItem', input, managerPin),
   updateCatalogItem: (id: string, input: CatalogItemInput, managerPin: string) =>

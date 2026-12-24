@@ -43,6 +43,7 @@ export function buildReceiptHtml(
             <span>${formatKes(item.line_total_minor)}</span>
           </div>
           ${item.batch_number ? `<div class="item-sub">Batch: ${esc(item.batch_number)}</div>` : ''}
+          ${(item.modifiers ?? []).map((m) => `<div class="item-sub">+ ${esc(m.modifier_name)}${m.price_delta_minor ? ` (${formatKes(m.price_delta_minor)})` : ''}</div>`).join('')}
           ${item.assigned_staff_name ? `<div class="item-sub">Staff: ${esc(item.assigned_staff_name)}</div>` : ''}
           ${item.notes ? `<div class="item-sub">Note: ${esc(item.notes)}</div>` : ''}
         </div>`
@@ -103,6 +104,7 @@ export function buildKitchenTicketHtml(
       (item) => `
         <div class="item">
           <div class="row"><span>${item.quantity} x ${esc(item.item_name)}</span></div>
+          ${(item.modifiers ?? []).map((m) => `<div class="item-sub">+ ${esc(m.modifier_name)}${m.price_delta_minor ? ` (${formatKes(m.price_delta_minor)})` : ''}</div>`).join('')}
           ${item.notes ? `<div class="item-sub">** ${esc(item.notes)} **</div>` : ''}
         </div>`
     )

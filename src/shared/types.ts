@@ -211,6 +211,7 @@ export interface CartLineInput {
   uom_id?: string | null;
   uom_conversion_id?: string | null;
   serial_numbers?: string[] | null;
+  modifiers?: Array<{ modifier_id: string; modifier_name: string; price_delta_minor: number }> | null;
 }
 
 export interface PaymentInput {
@@ -291,6 +292,7 @@ export interface OrderItemRecord {
   notes: string | null;
   kitchen_status: 'NONE' | 'PENDING' | 'PRINTED';
   serial_number?: string | null;
+  modifiers?: Array<{ modifier_name: string; price_delta_minor: number }>;
 }
 
 export interface PaymentRecord {
@@ -933,6 +935,69 @@ export interface CustomerDisplayState {
   paid: CustomerDisplayPaid | null;
 }
 
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  min_select: number;
+  max_select: number;
+  created_at: string;
+}
+
+export interface Modifier {
+  id: string;
+  modifier_group_id: string;
+  name: string;
+  price_delta_minor: number;
+  linked_ingredient_item_id: string | null;
+  linked_ingredient_qty: number;
+  is_active: number;
+  created_at: string;
+}
+
+export interface ItemModifierGroup {
+  item_id: string;
+  modifier_group_id: string;
+}
+
+export interface RecipeBom {
+  id: string;
+  parent_item_id: string;
+  ingredient_item_id: string;
+  quantity_required: number;
+  uom_id: string | null;
+  created_at: string;
+}
+
+export interface OrderItemModifier {
+  id: string;
+  order_item_id: string;
+  modifier_id: string | null;
+  modifier_name: string;
+  price_delta_minor: number;
+  created_at: string;
+}
+
+export interface CreateModifierGroupInput {
+  name: string;
+  min_select?: number;
+  max_select?: number;
+}
+
+export interface CreateModifierInput {
+  modifier_group_id: string;
+  name: string;
+  price_delta_minor?: number;
+  linked_ingredient_item_id?: string | null;
+  linked_ingredient_qty?: number;
+}
+
+export interface CreateRecipeInput {
+  parent_item_id: string;
+  ingredient_item_id: string;
+  quantity_required: number;
+  uom_id?: string | null;
+}
+
 export interface PosApi {
   getDbPath: () => Promise<string>;
   getProfile: () => Promise<OutletProfile>;
@@ -1052,6 +1117,22 @@ export interface PosApi {
   onCustomerDisplayUpdate: (callback: (state: CustomerDisplayState) => void) => () => void;
   onCustomerDisplayChange: (callback: (open: boolean) => void) => () => void;
   resetDemoDatabase: (managerPin?: string) => Promise<{ ok: boolean }>;
+  // WO-VT-044: modifiers and recipes
+  listModifierGroups: () => Promise<ModifierGroup[]>;
+  createModifierGroup: (input: CreateModifierGroupInput, managerPin: string) => Promise<ModifierGroup>;
+  updateModifierGroup: (id: string, input: CreateModifierGroupInput, managerPin: string) => Promise<ModifierGroup>;
+  deleteModifierGroup: (id: string, managerPin: string) => Promise<void>;
+  listModifiers: (groupId?: string) => Promise<Modifier[]>;
+  createModifier: (input: CreateModifierInput, managerPin: string) => Promise<Modifier>;
+  updateModifier: (id: string, input: Partial<CreateModifierInput>, managerPin: string) => Promise<Modifier>;
+  deleteModifier: (id: string, managerPin: string) => Promise<void>;
+  listItemModifierGroups: (itemId: string) => Promise<ModifierGroup[]>;
+  setItemModifierGroups: (itemId: string, groupIds: string[], managerPin: string) => Promise<void>;
+  listRecipes: (parentItemId?: string) => Promise<RecipeBom[]>;
+  createRecipe: (input: CreateRecipeInput, managerPin: string) => Promise<RecipeBom>;
+  deleteRecipe: (id: string, managerPin: string) => Promise<void>;
+  transferTableTag: (orderId: string, newTableTag: string | null, managerPin?: string) => Promise<OrderDetail>;
+  splitOrder: (originalOrderId: string, itemIds: string[], newTableTag: string | null, userId: string) => Promise<OrderDetail>;
 }
 
 declare global {

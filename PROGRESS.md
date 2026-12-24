@@ -1,6 +1,6 @@
 # VersaTill POS — Implementation Progress Report
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 This report tracks the code in this repository against the phased roadmap in [Versatill POS System blueprint.md](./Versatill POS System blueprint.md). It states what is built, what is partly built, and what is not started.
 
@@ -12,7 +12,7 @@ This report tracks the code in this repository against the phased roadmap in [Ve
 | Phase 1 | Core engine and Retail MVP | Done for desk use; see gaps |
 | Phase 2 | Hardware, offline sync, cloud portal | Mostly done; RS-232 scale and USB ESC/POS printers open |
 | Phase 3 | Payments and fiscal compliance | In progress: split tender and customer credit/debtors done; local business server foundation (WO-VT-030), shared transaction authority (WO-VT-031), ledger/stock event consistency (WO-VT-032) and local server recovery (WO-VT-033) and the optional remote services boundary (WO-VT-034) done; M-Pesa Daraja and eTIMS not started |
-| Phase 4 | Vertical extension modules | Partly done: pharmacy FEFO, controlled-drug gate, kitchen tickets, staff commission; capability/module management done (WO-VT-041); floor plan, modifiers, recipes, appointments, LAN sync not started |
+| Phase 4 | Vertical extension modules | Partly done: pharmacy FEFO, controlled-drug gate, kitchen tickets, staff commission, modifiers, recipes/BOM (WO-VT-044); capability/module management done (WO-VT-041); floor plan, appointments, LAN sync not started |
 | Phase 5 | Hardening and launch | In progress: first-run setup wizard done (WO-VT-040); packaging, load tests, KRA certification not started |
 
 ## What is built
@@ -237,6 +237,16 @@ Not started:
 
 - Service sales now report separately: `ZReportSummary` includes `service_sales_minor` (sum of completed service line totals) and `product_sales_minor` (sum of completed stocked/batched line totals), so reports can distinguish service sales from physical product sales.
 - Service items continue to sell without stock quantity and use the common pricing engine for discounts and VAT.
+
+## Recent changes (WO-VT-044)
+
+- Added restaurant modifiers: `modifier_groups`, `modifiers`, `item_modifier_groups` tables and repository CRUD functions with manager-PIN gating.
+- Added recipe/BOM support: `recipes_bom` table and repository functions; recipe ingredients are deducted as stock movements on checkout and restored on void/return.
+- Added `order_item_modifiers` table to store selected modifiers per order line; modifier price deltas are included in line totals.
+- Kitchen tickets (ESC/POS and HTML) now show modifiers per line.
+- Added table transfer (`transferTableTag`) and split bill (`splitOrder`) functions with IPC/preload bindings.
+- Added `modifiers` field to `CartLineInput` and `OrderItemRecord` types.
+- Schema version bumped to 7.
 
 ## Recent changes (WO-VT-050)
 

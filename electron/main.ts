@@ -291,6 +291,22 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:cancelStocktake', (_e, sessionId: string, userId?: string) => repo.cancelStocktake(sessionId, userId));
   ipcMain.handle('pos:getStocktakeDetail', (_e, sessionId: string) => repo.getStocktakeDetail(sessionId));
   ipcMain.handle('pos:listStocktakeSessions', () => repo.listStocktakeSessions());
+  ipcMain.handle('pos:transferTableTag', (_e, orderId: string, newTableTag: string | null, managerPin?: string) => repo.transferTableTag(orderId, newTableTag, managerPin));
+  ipcMain.handle('pos:splitOrder', (_e, originalOrderId: string, itemIds: string[], newTableTag: string | null, userId: string) => repo.splitOrder(originalOrderId, itemIds, newTableTag, userId));
+  // WO-VT-044: modifiers and recipes
+  ipcMain.handle('pos:listModifierGroups', () => repo.listModifierGroups());
+  ipcMain.handle('pos:createModifierGroup', (_e, input: any, managerPin: string) => repo.createModifierGroup(input, managerPin));
+  ipcMain.handle('pos:updateModifierGroup', (_e, id: string, input: any, managerPin: string) => repo.updateModifierGroup(id, input, managerPin));
+  ipcMain.handle('pos:deleteModifierGroup', (_e, id: string, managerPin: string) => repo.deleteModifierGroup(id, managerPin));
+  ipcMain.handle('pos:listModifiers', (_e, groupId?: string) => repo.listModifiers(groupId));
+  ipcMain.handle('pos:createModifier', (_e, input: any, managerPin: string) => repo.createModifier(input, managerPin));
+  ipcMain.handle('pos:updateModifier', (_e, id: string, input: any, managerPin: string) => repo.updateModifier(id, input, managerPin));
+  ipcMain.handle('pos:deleteModifier', (_e, id: string, managerPin: string) => repo.deleteModifier(id, managerPin));
+  ipcMain.handle('pos:listItemModifierGroups', (_e, itemId: string) => repo.listItemModifierGroups(itemId));
+  ipcMain.handle('pos:setItemModifierGroups', (_e, itemId: string, groupIds: string[], managerPin: string) => repo.setItemModifierGroups(itemId, groupIds, managerPin));
+  ipcMain.handle('pos:listRecipes', (_e, parentItemId?: string) => repo.listRecipes(parentItemId));
+  ipcMain.handle('pos:createRecipe', (_e, input: any, managerPin: string) => repo.createRecipe(input, managerPin));
+  ipcMain.handle('pos:deleteRecipe', (_e, id: string, managerPin: string) => repo.deleteRecipe(id, managerPin));
   ipcMain.handle('pos:createCatalogItem', (_e, input: CatalogItemInput, managerPin: string) =>
     repo.createCatalogItem(input, managerPin)
   );

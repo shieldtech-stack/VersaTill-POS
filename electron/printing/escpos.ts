@@ -193,6 +193,11 @@ export function buildKitchenTicketEscPos(
   }
   for (const item of pending) {
     b.bold(true).text(`${item.quantity} x ${item.item_name}`).bold(false);
+    if (item.modifiers && item.modifiers.length > 0) {
+      for (const m of item.modifiers) {
+        b.text(`  + ${m.modifier_name}${m.price_delta_minor ? ` (${formatKes(m.price_delta_minor)})` : ''}`);
+      }
+    }
     if (item.notes) b.text(`  ** ${item.notes} **`);
   }
 
