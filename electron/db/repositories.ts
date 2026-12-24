@@ -709,6 +709,16 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
 
   const orderId = db.transaction(() => {
     const resolved = resolveCatalogAndStaff(db, req.items);
+    // Capability gates (WO-VT-041).
+    if (req.table_tag?.trim()) requireCapability('RESTAURANT', 'use table tags');
+    if (resolved.some(({ line }) => line.assigned_staff_id)) {
+      if (!hasCapability(profile.capabilities, 'SALON') && !hasCapability(profile.capabilities, 'SERVICES')) {
+        throw new Error('Capability SALON or SERVICES is not enabled. Enable it to assign staff.');
+      }
+    }
+    for (const { catalogItem } of resolved) {
+      if (catalogItem.item_type === 'BATCHED') requireCapability('PHARMACY', 'sell pharmacy items');
+    }
     let targetOrderId = req.existing_order_id ?? '';
 
     if (targetOrderId) {
@@ -827,6 +837,7 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
 }
 
 export function markKitchenPrinted(orderId: string): OrderDetail {
+  requireCapability('RESTAURANT', 'print kitchen tickets');
   const db = getDb();
   db.transaction(() => {
     db.prepare(`
@@ -851,6 +862,17 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
 
   const orderId = db.transaction(() => {
     const resolved = resolveCatalogAndStaff(db, req.items);
+
+    // Capability gates (WO-VT-041): a disabled capability cannot be used even via direct IPC.
+    if (req.table_tag?.trim() || req.order_type === 'DINE_IN') requireCapability('RESTAURANT', 'use table tags');
+    if (resolved.some(({ line }) => line.assigned_staff_id)) {
+      if (!hasCapability(profile.capabilities, 'SALON') && !hasCapability(profile.capabilities, 'SERVICES')) {
+        throw new Error('Capability SALON or SERVICES is not enabled. Enable it to assign staff.');
+      }
+    }
+    for (const { catalogItem } of resolved) {
+      if (catalogItem.item_type === 'BATCHED') requireCapability('PHARMACY', 'sell pharmacy items');
+    }
 
     // Server-side stock enforcement for routed sales (WO-VT-031).
     if (ctx?.enforce_stock) {
