@@ -39,6 +39,7 @@ async function startCloud(dbPath: string, port: number, token: string): Promise<
       CLOUD_PORT: String(port),
       HOST: '127.0.0.1',
       SYNC_TOKEN: token,
+      PORTAL_PASSWORD: 'owner123',
       NODE_OPTIONS: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],

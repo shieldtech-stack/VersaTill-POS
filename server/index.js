@@ -8,10 +8,42 @@ const PORT = Number(process.env.CLOUD_PORT || 8787);
 const HOST = process.env.HOST || '127.0.0.1';
 const TOKEN = process.env.SYNC_TOKEN || '';
 const PORTAL_USER = process.env.PORTAL_USER || 'owner';
-const PORTAL_PASSWORD = process.env.PORTAL_PASSWORD || 'owner123';
+const PORTAL_PASSWORD = process.env.PORTAL_PASSWORD || '';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const portalSessions = new Map();
 const USER_ROLES = ['MANAGER', 'CASHIER', 'PHARMACIST', 'STYLIST'];
+
+// --- Portal login rate limiting ---
+const PORTAL_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const PORTAL_LOGIN_MAX_FAILURES = 5;
+const PORTAL_LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+const portalLoginFailures = new Map(); // key -> { count, firstAt, lockedUntil }
+function portalLoginRateLimitKey(username, req) {
+  const ip = (req && req.socket && req.socket.remoteAddress) || 'unknown';
+  return `${String(username || '').toLowerCase()}|${ip}`;
+}
+function portalLoginIsLocked(key) {
+  const entry = portalLoginFailures.get(key);
+  if (!entry) return false;
+  if (entry.lockedUntil && entry.lockedUntil > Date.now()) return true;
+  if (entry.lockedUntil && entry.lockedUntil <= Date.now()) portalLoginFailures.delete(key);
+  return false;
+}
+function portalLoginRecordFailure(key) {
+  const now = Date.now();
+  let entry = portalLoginFailures.get(key);
+  if (!entry || now - entry.firstAt > PORTAL_LOGIN_WINDOW_MS) {
+    entry = { count: 0, firstAt: now, lockedUntil: 0 };
+  }
+  entry.count += 1;
+  if (entry.count >= PORTAL_LOGIN_MAX_FAILURES) {
+    entry.lockedUntil = now + PORTAL_LOGIN_LOCKOUT_MS;
+  }
+  portalLoginFailures.set(key, entry);
+}
+function portalLoginRecordSuccess(key) {
+  portalLoginFailures.delete(key);
+}
 
 function sendJson(res, status, body) {
   const payload = body === undefined ? '' : JSON.stringify(body);
@@ -97,7 +129,7 @@ function getPortalSession(req) {
     portalSessions.delete(token);
     return null;
   }
-  return { token, username: s.username, expiresAt: s.expiresAt };
+  return { token, username: s.username, role: s.role || 'MANAGER', userId: s.userId || null, expiresAt: s.expiresAt };
 }
 
 function hashPin(pin) {
@@ -1314,13 +1346,51 @@ async function handlePortalLogin(req, res) {
   const b = parseJson(await readBody(req));
   const username = b && typeof b.username === 'string' ? b.username.trim() : '';
   const password = b && typeof b.password === 'string' ? b.password : '';
-  if (!safeEqual(username, PORTAL_USER) || !safeEqual(password, PORTAL_PASSWORD)) {
+  const key = portalLoginRateLimitKey(username, req);
+  if (portalLoginIsLocked(key)) {
+    return sendJson(res, 429, { error: 'Too many failed login attempts. Try again later.' });
+  }
+
+  let authenticatedUser = null; // { username, role, id }
+  // 1. Individual portal account from the users table (preferred in production).
+  if (username) {
+    const row = db.prepare('SELECT * FROM users WHERE lower(username) = lower(?) AND is_active = 1').get(username);
+    if (row && row.pin_hash) {
+      // Reuse scrypt verify.
+      const parts = String(row.pin_hash).split(':');
+      let ok = false;
+      if (parts.length === 2) {
+        try {
+          const derived = crypto.scryptSync(password, parts[0], 32);
+          const stored = Buffer.from(parts[1], 'hex');
+          ok = stored.length === derived.length && crypto.timingSafeEqual(stored, derived);
+        } catch {
+          ok = false;
+        }
+      }
+      if (ok) authenticatedUser = { username: row.username, role: row.role, id: row.id };
+    }
+  }
+  // 2. Backward-compatible single env account (only when a password is configured).
+  if (!authenticatedUser && PORTAL_PASSWORD && safeEqual(username, PORTAL_USER) && safeEqual(password, PORTAL_PASSWORD)) {
+    authenticatedUser = { username: PORTAL_USER, role: 'MANAGER', id: null };
+  }
+
+  if (!authenticatedUser) {
+    portalLoginRecordFailure(key);
     return sendJson(res, 401, { error: 'Wrong username or password.' });
   }
+  portalLoginRecordSuccess(key);
   const token = crypto.randomBytes(32).toString('hex');
-  portalSessions.set(token, { username: PORTAL_USER, expiresAt: Date.now() + SESSION_TTL_MS });
-  res.setHeader('set-cookie', `vt_portal=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
-  sendJson(res, 200, { ok: true, username: PORTAL_USER });
+  portalSessions.set(token, {
+    username: authenticatedUser.username,
+    role: authenticatedUser.role,
+    userId: authenticatedUser.id,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  const secure = req.socket && req.socket.encrypted ? '; Secure' : (req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '');
+  res.setHeader('set-cookie', `vt_portal=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
+  sendJson(res, 200, { ok: true, username: authenticatedUser.username, role: authenticatedUser.role });
 }
 
 function handlePortalLogout(req, res) {
@@ -1527,7 +1597,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/v1/portal/logout' && req.method === 'POST') return handlePortalLogout(req, res);
     if (p === '/api/v1/portal/session' && req.method === 'GET') {
       const s = getPortalSession(req);
-      return sendJson(res, 200, { authenticated: !!s, username: s ? s.username : null });
+      return sendJson(res, 200, { authenticated: !!s, username: s ? s.username : null, role: s ? s.role : null });
     }
 
     if (p.startsWith('/api/v1/portal/')) {
@@ -1557,10 +1627,10 @@ backfillCustomers();
 server.listen(PORT, HOST, () => {
   console.log(`VersaTill cloud sync server listening on http://${HOST}:${PORT}`);
   console.log(`DB: ${DB_PATH}`);
-  if (!process.env.PORTAL_PASSWORD) {
-    console.log(`Owner portal login: ${PORTAL_USER} / ${PORTAL_PASSWORD} (default; set PORTAL_USER and PORTAL_PASSWORD to change)`);
+  if (process.env.PORTAL_PASSWORD) {
+    console.log(`Owner portal login user: ${PORTAL_USER} (legacy single account)`);
   } else {
-    console.log(`Owner portal login user: ${PORTAL_USER}`);
+    console.log(`Owner portal login uses individual user accounts. Create users via the portal or till.`);
   }
   // Remote services boundary: a network endpoint must require a token.
   if (!TOKEN && !['127.0.0.1', 'localhost', '::1'].includes(HOST)) {

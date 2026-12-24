@@ -506,7 +506,22 @@ export function listUsers(): User[] {
     .all() as User[];
 }
 
+const PIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const PIN_LOGIN_MAX_FAILURES = 20;
+const PIN_LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
+let pinLoginFailures = 0;
+let pinLoginFirstFailureAt = 0;
+let pinLoginLockedUntil = 0;
+
 export function verifyUserPin(pin: string): User | null {
+  const now = Date.now();
+  if (pinLoginLockedUntil > now) return null;
+  if (pinLoginFirstFailureAt && now - pinLoginFirstFailureAt > PIN_LOGIN_WINDOW_MS) {
+    pinLoginFailures = 0;
+    pinLoginFirstFailureAt = 0;
+    pinLoginLockedUntil = 0;
+  }
+
   const db = getDb();
   const rows = db
     .prepare('SELECT id, full_name, username, pin_hash, role, commission_rate_bps, is_active FROM users WHERE is_active = 1')
@@ -514,6 +529,9 @@ export function verifyUserPin(pin: string): User | null {
 
   for (const row of rows) {
     if (verifyPinHash(pin, row.pin_hash)) {
+      pinLoginFailures = 0;
+      pinLoginFirstFailureAt = 0;
+      pinLoginLockedUntil = 0;
       return {
         id: row.id,
         full_name: row.full_name,
@@ -523,6 +541,12 @@ export function verifyUserPin(pin: string): User | null {
         is_active: row.is_active,
       };
     }
+  }
+  // Record a failed attempt and possibly lock out.
+  if (pinLoginFirstFailureAt === 0) pinLoginFirstFailureAt = now;
+  pinLoginFailures += 1;
+  if (pinLoginFailures >= PIN_LOGIN_MAX_FAILURES) {
+    pinLoginLockedUntil = now + PIN_LOGIN_LOCKOUT_MS;
   }
   return null;
 }

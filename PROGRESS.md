@@ -238,6 +238,14 @@ Not started:
 - Service sales now report separately: `ZReportSummary` includes `service_sales_minor` (sum of completed service line totals) and `product_sales_minor` (sum of completed stocked/batched line totals), so reports can distinguish service sales from physical product sales.
 - Service items continue to sell without stock quantity and use the common pricing engine for discounts and VAT.
 
+## Recent changes (WO-VT-050)
+
+- Removed the default portal password (`owner123`); production portal login now authenticates against individual user accounts in the `users` table (username + PIN) with role returned in the session. The legacy single-account login remains available only when `PORTAL_PASSWORD` is set.
+- Added rate limiting and lockout for portal login (5 failures in 15 minutes locks the account/IP for 15 minutes) and for local PIN login (20 failures in 15 minutes locks for 5 minutes).
+- Portal session cookie now uses `Secure` when the request is HTTPS (or forwarded as HTTPS), in addition to `HttpOnly` and `SameSite=Lax`. Session payload includes role and user id.
+- Local `verifyUserPin` keeps secure scrypt hashing and timing-safe comparison; failed attempts are tracked and lock out after the threshold.
+- Updated `README.md` to document the removed default and development-only seed accounts.
+
 ## Recommended next steps
 
 1. Restart the built app on the existing database and confirm the `payments` migration succeeds and old receipts and shifts still open.

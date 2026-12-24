@@ -41,7 +41,7 @@ npm run cloud
 
 - Sync API: `http://127.0.0.1:8787`
 - Owner portal: `http://127.0.0.1:8787/`
-- Portal login: `PORTAL_USER` (default `owner`) and `PORTAL_PASSWORD` (default `owner123`). Set both to change the default. Sessions last 12 hours.
+- Portal login: `PORTAL_USER` (default `owner`) and `PORTAL_PASSWORD`. No default password is set; in production the portal authenticates against individual user accounts. Set `PORTAL_PASSWORD` only for the legacy single-account login. Sessions last 12 hours.
 - Cloud database: `cloud-data/cloud.db` (ignored by Git)
 - Shared secret: set `SYNC_TOKEN` on the server and put the same token in the till remote service settings. The till requires a token for any non-loopback remote endpoint.
 - Optional settings: `CLOUD_PORT` (default `8787`), `HOST` (default `127.0.0.1`), `CLOUD_DB_PATH`. Note: `npm run cloud` sets `HOST=0.0.0.0` so other devices on the network can reach the portal; override `HOST` if you want localhost only.
@@ -54,6 +54,8 @@ Development mode opens the detached DevTools window because `NODE_ENV=developmen
 | :--- | :--- | :--- |
 | Admin Manager | MANAGER | 1234 |
 | Grace Wanjiku | CASHIER | 1111 |
+
+These accounts come from the development seed (`seedIfEmpty`). A production database created by the setup wizard has only the owner account chosen during setup.
 | Dr. Brian Otieno | PHARMACIST | 2222 |
 | Mercy Chebet | STYLIST (30%) | 3333 |
 | Kevin Mwangi | STYLIST (25%) | 4444 |
