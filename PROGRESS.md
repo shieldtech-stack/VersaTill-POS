@@ -233,6 +233,11 @@ Not started:
 - Catalog modal and cart now support serialized items and serial entry.
 - Added `tests/serials.test.ts`. Test count is 147 passing.
 
+## Recent changes (WO-VT-043)
+
+- Service sales now report separately: `ZReportSummary` includes `service_sales_minor` (sum of completed service line totals) and `product_sales_minor` (sum of completed stocked/batched line totals), so reports can distinguish service sales from physical product sales.
+- Service items continue to sell without stock quantity and use the common pricing engine for discounts and VAT.
+
 ## Recommended next steps
 
 1. Restart the built app on the existing database and confirm the `payments` migration succeeds and old receipts and shifts still open.

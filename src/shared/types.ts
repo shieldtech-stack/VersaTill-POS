@@ -695,6 +695,8 @@ export interface ZReportSummary {
   mpesa_sales_minor: number;
   card_sales_minor: number;
   credit_sales_minor: number;
+  service_sales_minor: number;
+  product_sales_minor: number;
   debt_collected_minor: number;
   debt_collected_cash_minor: number;
   cash_refunds_minor: number;

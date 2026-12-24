@@ -644,6 +644,18 @@ export function getZReportPreview(shiftId: string): ZReportSummary {
     if (row.payment_method === 'CASH') debtCollectedCashMinor = row.total_minor;
   }
 
+  const serviceProductSales = db
+    .prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN ci.item_type = 'SERVICE' THEN oi.line_total_minor ELSE 0 END), 0) as service_sales_minor,
+        COALESCE(SUM(CASE WHEN ci.item_type IN ('STOCKED', 'BATCHED') THEN oi.line_total_minor ELSE 0 END), 0) as product_sales_minor
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      LEFT JOIN catalog_items ci ON ci.id = oi.item_id
+      WHERE o.shift_id = ? AND o.status = 'COMPLETED'
+    `)
+    .get(shiftId) as { service_sales_minor: number; product_sales_minor: number };
+
   const staffCommissions = db
     .prepare(`
       SELECT
@@ -714,6 +726,8 @@ export function getZReportPreview(shiftId: string): ZReportSummary {
     mpesa_sales_minor: mpesaSalesMinor,
     card_sales_minor: cardSalesMinor,
     credit_sales_minor: creditSalesMinor,
+    service_sales_minor: serviceProductSales.service_sales_minor,
+    product_sales_minor: serviceProductSales.product_sales_minor,
     debt_collected_minor: debtCollectedMinor,
     debt_collected_cash_minor: debtCollectedCashMinor,
     cash_refunds_minor: cashRefundsMinor,
