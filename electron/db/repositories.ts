@@ -203,8 +203,25 @@ export function isCapabilityEnabledForProfile(
 // ---------------------------------------------------------------------------
 
 const PAYHERO_CONFIG_KEY = 'payhero_config';
+const PAYHERO_ENC_PREFIX = 'enc:';
 
-export function getPayHeroConfig(): PayHeroConfig {
+function encodePayHeroPassword(value: string): string {
+  if (!value) return '';
+  return PAYHERO_ENC_PREFIX + Buffer.from(value, 'utf8').toString('base64');
+}
+
+function decodePayHeroPassword(value: unknown): string {
+  const raw = String(value ?? '');
+  if (!raw) return '';
+  if (!raw.startsWith(PAYHERO_ENC_PREFIX)) return raw; // legacy plain text
+  try {
+    return Buffer.from(raw.slice(PAYHERO_ENC_PREFIX.length), 'base64').toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function getPayHeroConfigRaw(): PayHeroConfig {
   const db = getDb();
   const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(PAYHERO_CONFIG_KEY) as { value: string } | undefined;
   if (!row) {
@@ -214,7 +231,7 @@ export function getPayHeroConfig(): PayHeroConfig {
     const parsed = JSON.parse(row.value) as Partial<PayHeroConfig>;
     return {
       username: String(parsed.username ?? ''),
-      password: '', // never return the stored password to the client
+      password: decodePayHeroPassword(parsed.password),
       channelId: Number(parsed.channelId ?? 0) || 0,
       callbackUrl: String(parsed.callbackUrl ?? ''),
       enabled: parsed.enabled === true,
@@ -224,23 +241,21 @@ export function getPayHeroConfig(): PayHeroConfig {
   }
 }
 
+export function getPayHeroConfig(): PayHeroConfig {
+  const raw = getPayHeroConfigRaw();
+  return { ...raw, password: '' }; // never expose the stored password to clients
+}
+
 export function savePayHeroConfig(config: PayHeroConfig, managerPin?: string): PayHeroConfig {
   requirePermissionPin(managerPin ?? '', 'settings.manage', 'change PayHero settings');
   const db = getDb();
   const now = new Date().toISOString();
-  const existing = getPayHeroConfig();
-  // Re-read the stored password since getPayHeroConfig masks it.
-  let storedPassword = '';
-  try {
-    const db2 = getDb();
-    const r = db2.prepare("SELECT value FROM app_settings WHERE key = ?").get(PAYHERO_CONFIG_KEY) as { value: string } | undefined;
-    if (r) storedPassword = (JSON.parse(r.value) as any)?.password ?? '';
-  } catch {
-    storedPassword = '';
-  }
+  const rawExisting = getPayHeroConfigRaw();
+  const incomingPassword = String(config?.password ?? '').trim();
+  const finalPassword = incomingPassword !== '' ? incomingPassword : rawExisting.password;
   const normalized: PayHeroConfig = {
     username: String(config?.username ?? '').trim(),
-    password: String(config?.password ?? '').trim() !== '' ? String(config?.password) : storedPassword,
+    password: encodePayHeroPassword(finalPassword),
     channelId: Number(config?.channelId ?? 0) || 0,
     callbackUrl: String(config?.callbackUrl ?? '').trim(),
     enabled: config?.enabled === true,
@@ -249,7 +264,9 @@ export function savePayHeroConfig(config: PayHeroConfig, managerPin?: string): P
     `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   ).run(PAYHERO_CONFIG_KEY, JSON.stringify(normalized), now);
-  return normalized;
+  // Return a masked copy (never the stored secret).
+  return { ...getPayHeroConfigRaw(), password: '' };
+  // Note: password returned empty by design.
 }
 
 function rowToProviderTransaction(row: any): PaymentProviderTransaction {

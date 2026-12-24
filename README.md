@@ -71,6 +71,7 @@ A Manager PIN is needed to void an order. The app starts as a RETAIL outlet. You
    - Split tender across Cash, M-Pesa, Card and Customer credit.
    - Cash shows amount and tendered, and calculates change.
    - M-Pesa requires a confirmation reference code.
+   - PayHero M-Pesa (optional): configure username, password, channel ID and a public HTTPS callback URL in Settings -> Payments. The callback URL must be reachable by PayHero; without a public address, confirmation relies on polling. The password is stored encoded and is never returned to the UI.
    - Customer credit requires a selected customer with enough available credit.
 7. The receipt window shows the sale. Use **Print Receipt** to print.
 8. Shift end: **Z-Report** shows totals and requires the counted cash in the drawer and the counted float. **Sign Out** also requires closing the shift first.

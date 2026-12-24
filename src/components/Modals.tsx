@@ -2505,13 +2505,14 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>PayHero M-Pesa</h3>
                 <p className="muted" style={{ fontSize: 12, margin: '0 0 10px' }}>
                   Configure PayHero to send M-Pesa STK push prompts. Sales are recorded only after a confirmed payment.
+                  The callback URL must be a public HTTPS address that PayHero can reach; on a single till without a public address, polling is used instead.
                 </p>
                 <label className="field-label">Enabled</label>
                 <input type="checkbox" checked={phEnabled} onChange={(e) => setPhEnabled(e.target.checked)} />
                 <label className="field-label">API username</label>
                 <input className="input" value={phUsername} onChange={(e) => setPhUsername(e.target.value)} />
                 <label className="field-label">API password</label>
-                <input className="input" type="password" value={phPassword} onChange={(e) => setPhPassword(e.target.value)} />
+                <input className="input" type="password" value={phPassword} onChange={(e) => setPhPassword(e.target.value)} placeholder="Leave blank to keep the existing password" />
                 <label className="field-label">Channel ID</label>
                 <input className="input" value={phChannelId} onChange={(e) => setPhChannelId(e.target.value)} />
                 <label className="field-label">Callback URL (public HTTPS)</label>

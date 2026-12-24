@@ -167,7 +167,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'pos:initiateMpesaStkPush',
     async (_e, input: { amountMinor: number; phone: string; merchantReference: string; customerName?: string }) => {
-      const config = repo.getPayHeroConfig();
+      const config = repo.getPayHeroConfigRaw();
       const tx = repo.createProviderTransaction({
         provider: 'PAYHERO',
         merchantReference: input.merchantReference,
@@ -197,7 +197,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:getMpesaPaymentStatus', async (_e, reference: string) => {
     const tx = repo.getProviderTransactionByProviderReference(reference) || repo.getProviderTransactionByMerchantReference(reference);
     if (!tx) return null;
-    const config = repo.getPayHeroConfig();
+    const config = repo.getPayHeroConfigRaw();
     const { queryTransactionStatus } = await import('./payments/payhero');
     const result = await queryTransactionStatus(config, tx.providerReference || reference);
     const updated = repo.updateProviderTransaction(tx.id, {
