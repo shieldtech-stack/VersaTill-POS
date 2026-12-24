@@ -67,3 +67,54 @@ test('PayHero config round-trips', () => {
   assert.equal(loaded.channelId, 42);
   teardown(dir, db);
 });
+
+test('mock end-to-end STK push and callback', async () => {
+  const { repo, dir, db } = setupDb();
+  const originalFetch = global.fetch;
+  global.fetch = (async () => ({
+    ok: true,
+    status: 201,
+    json: async () => ({ success: true, status: 'QUEUED', reference: 'PH-E2E-1', CheckoutRequestID: 'ws_CO_E2E' }),
+  })) as any;
+  try {
+    const payhero = require('../electron/payments/payhero') as any;
+    const config = { username: 'u', password: 'p', channelId: 1, callbackUrl: 'https://x/cb', enabled: true };
+    const result = await payhero.initiateStkPush(config, { amountMinor: 25000, phone: '0712345678', merchantReference: 'ORDER-E2E' });
+    assert.equal(result.success, true);
+    assert.equal(result.reference, 'PH-E2E-1');
+    const tx = repo.createProviderTransaction({ merchantReference: 'ORDER-E2E', amountMinor: 25000, phone: '0712345678', providerReference: result.reference, checkoutRequestId: result.checkoutRequestId, status: result.status });
+    assert.ok(tx);
+    // callback arrives
+    const updated = repo.applyPayHeroCallback({
+      status: true,
+      response: { User_Reference: 'ORDER-E2E', Transaction_Reference: 'PH-E2E-1', MPESA_Reference: 'MPESA-E2E', Amount: 250, Source: '0712345678' },
+    });
+    assert.equal(updated.status, 'SUCCESS');
+    assert.equal(updated.mpesaReceipt, 'MPESA-E2E');
+
+    // duplicate callback is idempotent
+    const dup = repo.applyPayHeroCallback({
+      status: false,
+      response: { User_Reference: 'ORDER-E2E', Transaction_Reference: 'PH-E2E-1', MPESA_Reference: '', Amount: 250, Source: '0712345678' },
+    });
+    assert.equal(dup.status, 'SUCCESS'); // not downgraded
+  } finally {
+    global.fetch = originalFetch;
+    teardown(dir, db);
+  }
+});
+
+test('out-of-order callback before initiation reuses transaction', () => {
+  const { repo, dir, db } = setupDb();
+  // callback first
+  const cb = repo.applyPayHeroCallback({
+    status: true,
+    response: { User_Reference: 'ORDER-OOO', Transaction_Reference: 'PH-OOO', MPESA_Reference: 'MPESA-OOO', Amount: 100, Source: '0700000000' },
+  });
+  assert.equal(cb.status, 'SUCCESS');
+  // initiation later reuses same transaction
+  const tx = repo.createProviderTransaction({ merchantReference: 'ORDER-OOO', amountMinor: 10000, phone: '0700000000', providerReference: 'PH-OOO', status: 'QUEUED' });
+  assert.equal(tx.id, cb.id);
+  assert.equal(tx.status, 'SUCCESS'); // preserved
+  teardown(dir, db);
+});

@@ -270,6 +270,20 @@ export function createProviderTransaction(input: {
   amountMinor: number;
   status?: PaymentProviderTransactionStatus;
 }): PaymentProviderTransaction {
+  // Reuse an existing transaction for the same merchant reference (for example one
+  // created earlier by an out-of-order callback) instead of inserting a duplicate.
+  const existing = getProviderTransactionByMerchantReference(input.merchantReference);
+  if (existing) {
+    return (
+      updateProviderTransaction(existing.id, {
+        providerReference: input.providerReference ?? existing.providerReference,
+        checkoutRequestId: input.checkoutRequestId ?? existing.checkoutRequestId,
+        phone: input.phone ?? existing.phone,
+        status: existing.status === 'SUCCESS' ? 'SUCCESS' : (input.status ?? existing.status),
+        externalReference: input.externalReference ?? existing.externalReference,
+      }) ?? existing
+    );
+  }
   const db = getDb();
   const now = new Date().toISOString();
   const id = uuidv7();
@@ -357,12 +371,14 @@ export function applyPayHeroCallback(payload: any): PaymentProviderTransaction |
   const transactionReference = String(response?.Transaction_Reference ?? response?.transaction_reference ?? '');
   const mpesaReceipt = String(response?.MPESA_Reference ?? response?.mpesa_reference ?? '');
   const amount = Number(response?.Amount ?? response?.amount ?? 0);
-  const success = payload?.status === true || payload?.status === 'success' || payload?.status === 'SUCCESS';
-  const status: PaymentProviderTransactionStatus = success ? 'SUCCESS' : 'FAILED';
+  const amountMinor = Math.round((Number.isFinite(amount) ? amount : 0) * 100);
+  const success = payload?.status === true || payload?.status === 'true' || payload?.status === 'success' || payload?.status === 'SUCCESS';
+  const incomingStatus: PaymentProviderTransactionStatus = success ? 'SUCCESS' : 'FAILED';
 
   // Match by Pay Hero reference first, then by merchant (user) reference.
   let tx = transactionReference ? getProviderTransactionByProviderReference(transactionReference) : null;
   if (!tx && userReference) tx = getProviderTransactionByMerchantReference(userReference);
+
   if (!tx) {
     // Unknown callback: record a new transaction so nothing is lost.
     tx = createProviderTransaction({
@@ -371,17 +387,41 @@ export function applyPayHeroCallback(payload: any): PaymentProviderTransaction |
       externalReference: userReference,
       providerReference: transactionReference,
       phone: String(response?.Source ?? response?.source ?? ''),
-      amountMinor: Math.round(amount * 100),
-      status,
+      amountMinor: amountMinor > 0 ? amountMinor : 0,
+      status: incomingStatus,
     });
+    // Attach callback payload.
+    tx = updateProviderTransaction(tx.id, {
+      callbackPayload: JSON.stringify(payload ?? {}),
+      mpesaReceipt: mpesaReceipt || tx.mpesaReceipt,
+    });
+    return tx;
   }
+
+  // Hardening: a confirmed success is terminal and must not be downgraded by a
+  // later or duplicate callback. Duplicate success callbacks are idempotent.
+  let nextStatus = incomingStatus;
+  if (tx.status === 'SUCCESS') nextStatus = 'SUCCESS';
+  // Allow a success to upgrade a previously recorded failure (out-of-order).
+  if (incomingStatus === 'SUCCESS') nextStatus = 'SUCCESS';
+
+  // Amount reconciliation: if the callback amount differs from the recorded one,
+  // keep the recorded amount and note the mismatch in the payload; do not override
+  // a confirmed success.
+  const amountMismatch =
+    amountMinor > 0 && tx.amountMinor > 0 && amountMinor !== tx.amountMinor;
+
   const updated = updateProviderTransaction(tx.id, {
     providerReference: transactionReference || tx.providerReference,
     externalReference: userReference || tx.externalReference,
     phone: String(response?.Source ?? response?.source ?? tx.phone),
-    status,
+    status: nextStatus,
     mpesaReceipt: mpesaReceipt || tx.mpesaReceipt,
-    callbackPayload: JSON.stringify(payload ?? {}),
+    callbackPayload: JSON.stringify({
+      ...(typeof payload === 'object' && payload ? payload : {}),
+      _amount_mismatch: amountMismatch,
+      _received_at: new Date().toISOString(),
+    }),
   });
   return updated;
 }
