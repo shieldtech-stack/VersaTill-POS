@@ -244,7 +244,8 @@ export default function PayModal({
                   />
                 </label>
               )}
-              {row.method === 'MPESA' && (
+              <div className="pay-row-actions">
+                {row.method === 'MPESA' && (
                 <button
                   className="btn small"
                   disabled={busy}
@@ -301,6 +302,7 @@ export default function PayModal({
               <button className="btn small" onClick={() => removeRow(row.key)} disabled={rows.length === 1}>
                 ✕
               </button>
+            </div>
             </div>
           ))}
         </div>
