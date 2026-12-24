@@ -244,6 +244,57 @@ export default function PayModal({
                   />
                 </label>
               )}
+              {row.method === 'MPESA' && (
+                <button
+                  className="btn small"
+                  disabled={busy}
+                  onClick={async () => {
+                    setError('');
+                    const phone = window.prompt('Customer phone number (07...)') || '';
+                    if (!phone.trim()) return;
+                    const amount = toMinor(row.amount);
+                    if (amount <= 0) {
+                      setError('Enter an amount before sending STK push.');
+                      return;
+                    }
+                    setBusy(true);
+                    try {
+                      const merchantReference = `POS-${Date.now()}`;
+                      const tx = await window.posApi.initiateMpesaStkPush({
+                        amountMinor: amount,
+                        phone: phone.trim(),
+                        merchantReference,
+                      });
+                      // Poll for confirmation for up to 15 seconds.
+                      let confirmed = tx;
+                      for (let i = 0; i < 15; i++) {
+                        await new Promise((r) => setTimeout(r, 1000));
+                        const next = await window.posApi.getMpesaPaymentStatus(tx.providerReference || tx.id);
+                        if (next && (next.status === 'SUCCESS' || next.status === 'FAILED')) {
+                          confirmed = next;
+                          break;
+                        }
+                        if (next) confirmed = next;
+                      }
+                      if (confirmed?.status === 'SUCCESS') {
+                        updateRow(row.key, { ref: confirmed.mpesaReceipt || confirmed.providerReference });
+                      } else if (confirmed?.status === 'FAILED') {
+                        setError('STK push failed or was cancelled.');
+                      } else {
+                        setError('STK push sent. Payment not yet confirmed; enter the M-Pesa receipt manually.');
+                        updateRow(row.key, { ref: confirmed?.providerReference || row.ref });
+                      }
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  title="Send M-Pesa STK push"
+                >
+                  STK push
+                </button>
+              )}
               <button className="btn small" onClick={() => fillExact(row.key)} title="Fill remaining amount">
                 Exact
               </button>

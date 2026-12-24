@@ -918,6 +918,11 @@ export interface PosApi {
   setVatConfig: (vatRegistered: boolean, defaultTaxMode: TaxMode, defaultVatRateBps: number, managerPin?: string) => Promise<OutletProfile>;
   updateBusinessCapabilities: (capabilities: BusinessCapability[], managerPin?: string) => Promise<OutletProfile>;
   updateBusinessProfile: (input: BusinessProfileInput, managerPin?: string) => Promise<OutletProfile>;
+  getPayHeroConfig: () => Promise<PayHeroConfig>;
+  savePayHeroConfig: (config: PayHeroConfig, managerPin?: string) => Promise<PayHeroConfig>;
+  initiateMpesaStkPush: (input: { amountMinor: number; phone: string; merchantReference: string; customerName?: string }) => Promise<PaymentProviderTransaction>;
+  getMpesaPaymentStatus: (reference: string) => Promise<PaymentProviderTransaction | null>;
+  listMpesaPayments: (status?: PaymentProviderTransactionStatus | 'ALL') => Promise<PaymentProviderTransaction[]>;
   getSetupStatus: () => Promise<SetupStatus>;
   saveSetupDraft: (draft: Partial<SetupDraft>) => Promise<SetupStatus>;
   completeSetup: (input: CompleteSetupInput) => Promise<SetupStatus>;
@@ -1028,4 +1033,35 @@ declare global {
   interface Window {
     posApi: PosApi;
   }
+}
+export type PaymentProviderTransactionStatus =
+  | 'PENDING'
+  | 'QUEUED'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export interface PayHeroConfig {
+  username: string;
+  password: string;
+  channelId: number;
+  callbackUrl: string;
+  enabled: boolean;
+}
+
+export interface PaymentProviderTransaction {
+  id: string;
+  provider: string;
+  merchantReference: string;
+  externalReference: string;
+  providerReference: string;
+  checkoutRequestId: string;
+  phone: string;
+  amountMinor: number;
+  status: PaymentProviderTransactionStatus;
+  mpesaReceipt: string;
+  callbackPayload: string;
+  createdAt: string;
+  updatedAt: string;
 }

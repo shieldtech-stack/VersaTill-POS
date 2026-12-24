@@ -512,6 +512,17 @@ export function startBusinessServer(options: BusinessServerOptions): Promise<Bus
         });
       }
 
+      if (pathName === '/api/v1/payments/payhero/callback' && method === 'POST') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+        try {
+          const tx = repo.applyPayHeroCallback(body);
+          return sendJson(res, 200, { ok: true, transaction_id: tx?.id ?? null, status: tx?.status ?? null });
+        } catch (err) {
+          return sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+
       if (pathName === '/api/v1/terminals/register' && method === 'POST') {
         return handleTerminalRegistration(req, res, db, identity, getPairingCode);
       }

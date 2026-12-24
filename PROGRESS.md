@@ -233,3 +233,9 @@ Not started:
 4. Add receipt/print support for credit labels.
 5. Start M-Pesa Daraja integration next, or the KRA eTIMS VSCU adapter, based on priority.
 6. RS-232 weighing scale support for retail.
+
+## Recent changes (WO-VT-062 PayHero M-Pesa)
+
+- Added PayHero M-Pesa provider boundary and adapter: settings storage (`payhero_config`), `payment_provider_transactions` table, repository functions, PayHero STK push initiation and status query, callback receiver in the local business server, and IPC/preload bindings.
+- Settings -> Payments tab configures PayHero; PayModal can send an STK push and poll for confirmation. Sales are recorded only after a confirmed payment; manual M-Pesa reference entry still works.
+- Added `tests/payhero.test.ts` (3 tests). Test count is 144 passing.

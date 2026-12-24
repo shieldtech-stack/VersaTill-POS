@@ -722,6 +722,26 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_business_tx_entity ON business_transactions(entity_id);
   `);
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_provider_transactions (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      merchant_reference TEXT NOT NULL,
+      external_reference TEXT NOT NULL DEFAULT '',
+      provider_reference TEXT NOT NULL DEFAULT '',
+      checkout_request_id TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      amount_minor INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      mpesa_receipt TEXT NOT NULL DEFAULT '',
+      callback_payload TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_ppt_merchant ON payment_provider_transactions(merchant_reference);
+    CREATE INDEX IF NOT EXISTS idx_ppt_provider_ref ON payment_provider_transactions(provider_reference);
+  `);
+
   // Migration version tracking.
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`);
   const currentVersion = (db.prepare('SELECT MAX(version) as v FROM schema_migrations').get() as { v: number | null })?.v ?? 0;
@@ -733,5 +753,8 @@ export function runMigrations(db: Database.Database): void {
   }
   if (currentVersion < 4) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(4, new Date().toISOString());
+  }
+  if (currentVersion < 5) {
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(5, new Date().toISOString());
   }
 }

@@ -44,6 +44,14 @@ const posApi: PosApi = {
     ipcRenderer.invoke('pos:updateBusinessCapabilities', capabilities, managerPin),
   updateBusinessProfile: (input: import('../src/shared/types').BusinessProfileInput, managerPin?: string) =>
     ipcRenderer.invoke('pos:updateBusinessProfile', input, managerPin),
+  getPayHeroConfig: () => ipcRenderer.invoke('pos:getPayHeroConfig'),
+  savePayHeroConfig: (config: import('../src/shared/types').PayHeroConfig, managerPin?: string) =>
+    ipcRenderer.invoke('pos:savePayHeroConfig', config, managerPin),
+  initiateMpesaStkPush: (input: { amountMinor: number; phone: string; merchantReference: string; customerName?: string }) =>
+    ipcRenderer.invoke('pos:initiateMpesaStkPush', input),
+  getMpesaPaymentStatus: (reference: string) => ipcRenderer.invoke('pos:getMpesaPaymentStatus', reference),
+  listMpesaPayments: (status?: import('../src/shared/types').PaymentProviderTransactionStatus | 'ALL') =>
+    ipcRenderer.invoke('pos:listMpesaPayments', status),
   getSetupStatus: () => ipcRenderer.invoke('pos:getSetupStatus'),
   saveSetupDraft: (draft: Partial<import('../src/shared/types').SetupDraft>) =>
     ipcRenderer.invoke('pos:saveSetupDraft', draft),

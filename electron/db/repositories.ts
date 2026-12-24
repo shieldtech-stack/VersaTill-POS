@@ -31,6 +31,9 @@ import type {
   VerticalPreset,
   BusinessCapability,
   ZReportSummary,
+  PayHeroConfig,
+  PaymentProviderTransaction,
+  PaymentProviderTransactionStatus,
 } from '../../src/shared/types';
 import { allocateFefoBatches, calculateLineTotals, formatKes, convertQuantityToBase, convertBaseToUom } from '../../src/shared/pricing';
 import {
@@ -193,6 +196,194 @@ export function isCapabilityEnabledForProfile(
   capability: BusinessCapability | string
 ): boolean {
   return hasCapability(getOutletProfile().capabilities, capability);
+}
+
+// ---------------------------------------------------------------------------
+// PayHero M-Pesa provider settings and transaction tracking.
+// ---------------------------------------------------------------------------
+
+const PAYHERO_CONFIG_KEY = 'payhero_config';
+
+export function getPayHeroConfig(): PayHeroConfig {
+  const db = getDb();
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(PAYHERO_CONFIG_KEY) as { value: string } | undefined;
+  if (!row) {
+    return { username: '', password: '', channelId: 0, callbackUrl: '', enabled: false };
+  }
+  try {
+    const parsed = JSON.parse(row.value) as Partial<PayHeroConfig>;
+    return {
+      username: String(parsed.username ?? ''),
+      password: String(parsed.password ?? ''),
+      channelId: Number(parsed.channelId ?? 0) || 0,
+      callbackUrl: String(parsed.callbackUrl ?? ''),
+      enabled: parsed.enabled === true,
+    };
+  } catch {
+    return { username: '', password: '', channelId: 0, callbackUrl: '', enabled: false };
+  }
+}
+
+export function savePayHeroConfig(config: PayHeroConfig, managerPin?: string): PayHeroConfig {
+  requirePermissionPin(managerPin ?? '', 'settings.manage', 'change PayHero settings');
+  const db = getDb();
+  const now = new Date().toISOString();
+  const normalized: PayHeroConfig = {
+    username: String(config?.username ?? '').trim(),
+    password: String(config?.password ?? ''),
+    channelId: Number(config?.channelId ?? 0) || 0,
+    callbackUrl: String(config?.callbackUrl ?? '').trim(),
+    enabled: config?.enabled === true,
+  };
+  db.prepare(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(PAYHERO_CONFIG_KEY, JSON.stringify(normalized), now);
+  return normalized;
+}
+
+function rowToProviderTransaction(row: any): PaymentProviderTransaction {
+  return {
+    id: row.id,
+    provider: row.provider,
+    merchantReference: row.merchant_reference,
+    externalReference: row.external_reference,
+    providerReference: row.provider_reference,
+    checkoutRequestId: row.checkout_request_id,
+    phone: row.phone,
+    amountMinor: row.amount_minor,
+    status: row.status as PaymentProviderTransactionStatus,
+    mpesaReceipt: row.mpesa_receipt,
+    callbackPayload: row.callback_payload,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function createProviderTransaction(input: {
+  provider?: string;
+  merchantReference: string;
+  externalReference?: string;
+  providerReference?: string;
+  checkoutRequestId?: string;
+  phone?: string;
+  amountMinor: number;
+  status?: PaymentProviderTransactionStatus;
+}): PaymentProviderTransaction {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const id = uuidv7();
+  db.prepare(
+    `INSERT INTO payment_provider_transactions
+     (id, provider, merchant_reference, external_reference, provider_reference, checkout_request_id, phone, amount_minor, status, mpesa_receipt, callback_payload, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)`
+  ).run(
+    id,
+    input.provider ?? 'PAYHERO',
+    input.merchantReference,
+    input.externalReference ?? '',
+    input.providerReference ?? '',
+    input.checkoutRequestId ?? '',
+    input.phone ?? '',
+    input.amountMinor,
+    input.status ?? 'PENDING',
+    now,
+    now
+  );
+  return getProviderTransaction(id)!;
+}
+
+export function getProviderTransaction(id: string): PaymentProviderTransaction | null {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM payment_provider_transactions WHERE id = ?').get(id) as any;
+  return row ? rowToProviderTransaction(row) : null;
+}
+
+export function getProviderTransactionByProviderReference(reference: string): PaymentProviderTransaction | null {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM payment_provider_transactions WHERE provider_reference = ?').get(reference) as any;
+  return row ? rowToProviderTransaction(row) : null;
+}
+
+export function getProviderTransactionByMerchantReference(reference: string): PaymentProviderTransaction | null {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM payment_provider_transactions WHERE merchant_reference = ? ORDER BY created_at DESC LIMIT 1').get(reference) as any;
+  return row ? rowToProviderTransaction(row) : null;
+}
+
+export function updateProviderTransaction(
+  id: string,
+  patch: Partial<Pick<PaymentProviderTransaction, 'providerReference' | 'checkoutRequestId' | 'phone' | 'status' | 'mpesaReceipt' | 'callbackPayload' | 'externalReference'>>
+): PaymentProviderTransaction | null {
+  const db = getDb();
+  const current = getProviderTransaction(id);
+  if (!current) return null;
+  const now = new Date().toISOString();
+  const next = {
+    ...current,
+    ...patch,
+    updatedAt: now,
+  };
+  db.prepare(
+    `UPDATE payment_provider_transactions
+     SET provider_reference = ?, checkout_request_id = ?, phone = ?, status = ?, mpesa_receipt = ?, callback_payload = ?, external_reference = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(
+    next.providerReference,
+    next.checkoutRequestId,
+    next.phone,
+    next.status,
+    next.mpesaReceipt,
+    next.callbackPayload,
+    next.externalReference,
+    now,
+    id
+  );
+  return getProviderTransaction(id);
+}
+
+export function listProviderTransactions(status: PaymentProviderTransactionStatus | 'ALL' = 'ALL'): PaymentProviderTransaction[] {
+  const db = getDb();
+  const rows =
+    status === 'ALL'
+      ? (db.prepare('SELECT * FROM payment_provider_transactions ORDER BY created_at DESC').all() as any[])
+      : (db.prepare('SELECT * FROM payment_provider_transactions WHERE status = ? ORDER BY created_at DESC').all(status) as any[]);
+  return rows.map(rowToProviderTransaction);
+}
+
+export function applyPayHeroCallback(payload: any): PaymentProviderTransaction | null {
+  const response = payload?.response ?? {};
+  const userReference = String(response?.User_Reference ?? response?.user_reference ?? '');
+  const transactionReference = String(response?.Transaction_Reference ?? response?.transaction_reference ?? '');
+  const mpesaReceipt = String(response?.MPESA_Reference ?? response?.mpesa_reference ?? '');
+  const amount = Number(response?.Amount ?? response?.amount ?? 0);
+  const success = payload?.status === true || payload?.status === 'success' || payload?.status === 'SUCCESS';
+  const status: PaymentProviderTransactionStatus = success ? 'SUCCESS' : 'FAILED';
+
+  // Match by Pay Hero reference first, then by merchant (user) reference.
+  let tx = transactionReference ? getProviderTransactionByProviderReference(transactionReference) : null;
+  if (!tx && userReference) tx = getProviderTransactionByMerchantReference(userReference);
+  if (!tx) {
+    // Unknown callback: record a new transaction so nothing is lost.
+    tx = createProviderTransaction({
+      provider: 'PAYHERO',
+      merchantReference: userReference || transactionReference || uuidv7(),
+      externalReference: userReference,
+      providerReference: transactionReference,
+      phone: String(response?.Source ?? response?.source ?? ''),
+      amountMinor: Math.round(amount * 100),
+      status,
+    });
+  }
+  const updated = updateProviderTransaction(tx.id, {
+    providerReference: transactionReference || tx.providerReference,
+    externalReference: userReference || tx.externalReference,
+    phone: String(response?.Source ?? response?.source ?? tx.phone),
+    status,
+    mpesaReceipt: mpesaReceipt || tx.mpesaReceipt,
+    callbackPayload: JSON.stringify(payload ?? {}),
+  });
+  return updated;
 }
 
 export function updateBusinessProfile(input: BusinessProfileInput, managerPin?: string): OutletProfile {

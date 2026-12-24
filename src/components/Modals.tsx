@@ -1844,7 +1844,7 @@ export function ShiftHandoverGate() {
 /* -------------------------------------------------------------------------- */
 
 type PrinterKind = 'receipt' | 'kitchen' | 'bar';
-type SettingsTab = PrinterKind | 'sync' | 'tax' | 'terminal' | 'local' | 'business';
+type SettingsTab = PrinterKind | 'sync' | 'tax' | 'terminal' | 'local' | 'business' | 'payments';
 
 function PrinterSettingsPane({
   kind,
@@ -1986,11 +1986,26 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [localTerminals, setLocalTerminals] = useState<RegisteredTerminal[]>([]);
   const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
   const [backups, setBackups] = useState<BackupFileInfo[]>([]);
+  const [phUsername, setPhUsername] = useState('');
+  const [phPassword, setPhPassword] = useState('');
+  const [phChannelId, setPhChannelId] = useState('');
+  const [phCallbackUrl, setPhCallbackUrl] = useState('');
+  const [phEnabled, setPhEnabled] = useState(false);
   const [clientUrl, setClientUrl] = useState('');
   const [clientBusinessId, setClientBusinessId] = useState('');
   const [clientPairingCode, setClientPairingCode] = useState('');
   const [tab, setTab] = useState<SettingsTab>('receipt');
   const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    window.posApi.getPayHeroConfig().then((c) => {
+      setPhUsername(c.username);
+      setPhPassword(c.password);
+      setPhChannelId(String(c.channelId || ''));
+      setPhCallbackUrl(c.callbackUrl);
+      setPhEnabled(c.enabled);
+    }).catch(() => {});
+  }, []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -2351,6 +2366,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     ['terminal', 'Terminal'],
     ['local', 'Business server'],
     ['sync', 'Remote services'],
+    ['payments', 'Payments'],
   ];
 
   return (
@@ -2480,6 +2496,60 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <div style={{ marginTop: 10 }}>
                   <button className="btn small active" onClick={saveBusinessProfile}>
                     Save business profile
+                  </button>
+                </div>
+              </div>
+            )}
+            {tab === 'payments' && (
+              <div className="card" style={{ margin: 0 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>PayHero M-Pesa</h3>
+                <p className="muted" style={{ fontSize: 12, margin: '0 0 10px' }}>
+                  Configure PayHero to send M-Pesa STK push prompts. Sales are recorded only after a confirmed payment.
+                </p>
+                <label className="field-label">Enabled</label>
+                <input type="checkbox" checked={phEnabled} onChange={(e) => setPhEnabled(e.target.checked)} />
+                <label className="field-label">API username</label>
+                <input className="input" value={phUsername} onChange={(e) => setPhUsername(e.target.value)} />
+                <label className="field-label">API password</label>
+                <input className="input" type="password" value={phPassword} onChange={(e) => setPhPassword(e.target.value)} />
+                <label className="field-label">Channel ID</label>
+                <input className="input" value={phChannelId} onChange={(e) => setPhChannelId(e.target.value)} />
+                <label className="field-label">Callback URL (public HTTPS)</label>
+                <input className="input" value={phCallbackUrl} onChange={(e) => setPhCallbackUrl(e.target.value)} placeholder="https://your-domain/payhero/callback" />
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    className="btn active"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError('');
+                      setMessage('');
+                      try {
+                        const pin = window.prompt('Manager PIN') || '';
+                        const saved = await window.posApi.savePayHeroConfig(
+                          {
+                            username: phUsername,
+                            password: phPassword,
+                            channelId: Number(phChannelId) || 0,
+                            callbackUrl: phCallbackUrl,
+                            enabled: phEnabled,
+                          },
+                          pin
+                        );
+                        setPhUsername(saved.username);
+                        setPhPassword(saved.password);
+                        setPhChannelId(String(saved.channelId || ''));
+                        setPhCallbackUrl(saved.callbackUrl);
+                        setPhEnabled(saved.enabled);
+                        setMessage('PayHero settings saved.');
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Save
                   </button>
                 </div>
               </div>

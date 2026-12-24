@@ -160,6 +160,55 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:updateBusinessProfile', (_e, input: BusinessProfileInput, managerPin?: string) =>
     repo.updateBusinessProfile(input, managerPin)
   );
+  ipcMain.handle('pos:getPayHeroConfig', () => repo.getPayHeroConfig());
+  ipcMain.handle('pos:savePayHeroConfig', (_e, config: import('../src/shared/types').PayHeroConfig, managerPin?: string) =>
+    repo.savePayHeroConfig(config, managerPin)
+  );
+  ipcMain.handle(
+    'pos:initiateMpesaStkPush',
+    async (_e, input: { amountMinor: number; phone: string; merchantReference: string; customerName?: string }) => {
+      const config = repo.getPayHeroConfig();
+      const tx = repo.createProviderTransaction({
+        provider: 'PAYHERO',
+        merchantReference: input.merchantReference,
+        phone: input.phone,
+        amountMinor: input.amountMinor,
+        status: 'PENDING',
+      });
+      const { initiateStkPush } = await import('./payments/payhero');
+      const result = await initiateStkPush(config, {
+        amountMinor: input.amountMinor,
+        phone: input.phone,
+        merchantReference: input.merchantReference,
+        customerName: input.customerName,
+        callbackUrl: config.callbackUrl,
+      });
+      const updated = repo.updateProviderTransaction(tx.id, {
+        providerReference: result.reference,
+        checkoutRequestId: result.checkoutRequestId,
+        status: result.status,
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'PayHero STK push failed.');
+      }
+      return updated;
+    }
+  );
+  ipcMain.handle('pos:getMpesaPaymentStatus', async (_e, reference: string) => {
+    const tx = repo.getProviderTransactionByProviderReference(reference) || repo.getProviderTransactionByMerchantReference(reference);
+    if (!tx) return null;
+    const config = repo.getPayHeroConfig();
+    const { queryTransactionStatus } = await import('./payments/payhero');
+    const result = await queryTransactionStatus(config, tx.providerReference || reference);
+    const updated = repo.updateProviderTransaction(tx.id, {
+      status: result.status,
+      mpesaReceipt: result.mpesaReceipt || tx.mpesaReceipt,
+    });
+    return updated;
+  });
+  ipcMain.handle('pos:listMpesaPayments', (_e, status?: import('../src/shared/types').PaymentProviderTransactionStatus | 'ALL') =>
+    repo.listProviderTransactions(status ?? 'ALL')
+  );
   ipcMain.handle('pos:getSetupStatus', () => getSetupStatus());
   ipcMain.handle('pos:saveSetupDraft', (_e, draft: Partial<SetupDraft>) => saveSetupDraft(draft));
   ipcMain.handle('pos:completeSetup', (_e, input: CompleteSetupInput) => completeSetup(input));
