@@ -29,6 +29,7 @@ import type {
   User,
   TaxMode,
   VerticalPreset,
+  BusinessCapability,
   ZReportSummary,
 } from '../../src/shared/types';
 import { allocateFefoBatches, calculateLineTotals, formatKes, convertQuantityToBase, convertBaseToUom } from '../../src/shared/pricing';
@@ -46,6 +47,8 @@ import {
   hasPermission,
   BusinessConflictError,
   checkStockAvailability,
+  hasCapability,
+  requireCapabilityEnabled,
 } from '../../src/shared/rules';
 import { getDb, uuidv7 } from './database';
 import { enqueueOutbox, enqueueCustomerLedgerEvent } from './outbox';
@@ -160,14 +163,36 @@ export function updateBusinessCapabilities(capabilities: string[], managerPin?: 
   const now = new Date().toISOString();
   const current = getOutletProfile();
   const config = normalizeBusinessConfig({ version: current.config_version + 1, capabilities });
+  const presetTypes = normalizeBusinessTypes(config.capabilities);
+  const preset = presetTypes.length > 0 ? primaryPresetFromTypes(presetTypes) : current.vertical_preset;
+  const flags = mergePresetFeatureFlags(presetTypes.length > 0 ? presetTypes : [current.vertical_preset], PRESET_FLAGS, {
+    vatRegistered: current.feature_flags.vatRegistered,
+    defaultTaxMode: current.feature_flags.defaultTaxMode,
+    defaultVatRateBps: current.feature_flags.defaultVatRateBps,
+  });
   db.transaction(() => {
-    db.prepare('UPDATE outlet_profile SET capabilities_json = ?, config_version = ?, updated_at = ?').run(
+    db.prepare(
+      'UPDATE outlet_profile SET capabilities_json = ?, config_version = ?, vertical_preset = ?, feature_flags_json = ?, updated_at = ?'
+    ).run(
       JSON.stringify(config.capabilities),
       config.version,
+      preset,
+      JSON.stringify(flags),
       now
     );
   })();
   return getOutletProfile();
+}
+
+export function requireCapability(capability: BusinessCapability | string, action: string = 'use this feature'): void {
+  const profile = getOutletProfile();
+  requireCapabilityEnabled(profile.capabilities, capability, action);
+}
+
+export function isCapabilityEnabledForProfile(
+  capability: BusinessCapability | string
+): boolean {
+  return hasCapability(getOutletProfile().capabilities, capability);
 }
 
 export function updateBusinessProfile(input: BusinessProfileInput, managerPin?: string): OutletProfile {
@@ -1316,6 +1341,7 @@ export function adjustStock(req: StockAdjustmentRequest, managerPin?: string): C
   db.transaction(() => {
     const item = db.prepare('SELECT * FROM catalog_items WHERE id = ?').get(req.item_id) as CatalogItem | undefined;
     if (!item) throw new Error('Item not found.');
+    if (item.item_type === 'BATCHED') requireCapability('PHARMACY', 'adjust pharmacy stock');
     const stockAdjError = validateStockAdjustment({
       itemType: item.item_type,
       movementType: req.movement_type,
@@ -1437,6 +1463,8 @@ export function createCatalogItem(input: CatalogItemInput, managerPin: string): 
   const db = getDb();
   requirePermissionPin(managerPin, 'catalog.manage', 'add or edit catalog items');
   const norm = normalizeCatalogInput(input);
+  if (norm.item_type === 'BATCHED') requireCapability('PHARMACY', 'add pharmacy items');
+  if (norm.printer_route === 'KITCHEN' || norm.printer_route === 'BAR') requireCapability('RESTAURANT', 'use kitchen or bar printing');
   const id = uuidv7();
   const now = new Date().toISOString();
 
@@ -1485,6 +1513,8 @@ export function updateCatalogItem(
   const db = getDb();
   requirePermissionPin(managerPin, 'catalog.manage', 'add or edit catalog items');
   const norm = normalizeCatalogInput(input);
+  if (norm.item_type === 'BATCHED') requireCapability('PHARMACY', 'edit pharmacy items');
+  if (norm.printer_route === 'KITCHEN' || norm.printer_route === 'BAR') requireCapability('RESTAURANT', 'use kitchen or bar printing');
 
   db.transaction(() => {
     const existing = db.prepare('SELECT id, stock_qty FROM catalog_items WHERE id = ?').get(id) as

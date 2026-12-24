@@ -14,3 +14,4 @@ import './syncConsistency.test';
 import './recovery.test';
 import './remoteServices.test';
 import './setup.test';
+import './capabilities.test';

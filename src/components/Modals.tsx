@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { usePosStore } from '../store/posStore';
 import { formatKes } from '../shared/pricing';
-import { isStockDeductedItemType } from '../shared/rules';
+import { isStockDeductedItemType, CAPABILITY_REGISTRY, capabilityDependencies, capabilityLabel, capabilityDescription, hasCapability } from '../shared/rules';
 import type {
   BusinessCapability,
   BackupFileInfo,
@@ -2440,21 +2440,42 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                 <label className="field-label" htmlFor="biz-footer" style={{ marginTop: 8 }}>Receipt footer line</label>
                 <input id="biz-footer" className="input" value={bizFooter} onChange={(e) => setBizFooter(e.target.value)} />
                 <label className="field-label" style={{ marginTop: 8 }}>Business capabilities</label>
-                <div style={{ display: 'grid', gap: 4 }}>
-                  {(['RETAIL', 'RESTAURANT', 'PHARMACY', 'SALON', 'SERVICES', 'ELECTRONICS', 'CYBER'] as BusinessCapability[]).map((cap) => (
-                    <label key={cap} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                      <input
-                        type="checkbox"
-                        checked={bizCaps.includes(cap)}
-                        onChange={(e) =>
-                          setBizCaps((prev) =>
-                            e.target.checked ? [...prev, cap] : prev.filter((c) => c !== cap)
-                          )
-                        }
-                      />
-                      {cap}
-                    </label>
-                  ))}
+                <p className="muted" style={{ fontSize: 12, margin: '4px 0 8px' }}>
+                  Turn a capability on or off. Disabling keeps existing data but hides its workflows.
+                </p>
+                <div style={{ display: 'grid', gap: 6 }}>
+                  {CAPABILITY_REGISTRY.map((def) => {
+                    const checked = bizCaps.includes(def.id);
+                    const deps = capabilityDependencies(def.id);
+                    const missingDeps = deps.filter((dep) => !bizCaps.includes(dep));
+                    const canToggleOn = missingDeps.length === 0;
+                    return (
+                      <label key={def.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!checked && !canToggleOn}
+                          onChange={(e) =>
+                            setBizCaps((prev) =>
+                              e.target.checked ? [...prev, def.id] : prev.filter((c) => c !== def.id)
+                            )
+                          }
+                        />
+                        <span>
+                          <strong>{capabilityLabel(def.id)}</strong>
+                          <span className="muted" style={{ marginLeft: 6, fontSize: 12 }}>
+                            {capabilityDescription(def.id)}
+                          </span>
+                          {deps.length > 0 && (
+                            <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 2 }}>
+                              Requires: {deps.join(', ')}
+                              {!canToggleOn && !checked ? ` (enable ${missingDeps.join(', ')} first)` : ''}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
                 <div style={{ marginTop: 10 }}>
                   <button className="btn small active" onClick={saveBusinessProfile}>

@@ -243,6 +243,7 @@ Limits to know:
 - Business types can be combined (retail, restaurant, pharmacy, salon). Feature flags and starter categories merge for the selected types.
 - The owner account is a Manager with a 4 to 8 digit PIN. Demo PIN hints are shown only on installations created from the demo seed.
 - Existing databases keep their data and skip setup. A Manager can change business details later in **Settings -> Business profile**.
+- Capabilities (retail, restaurant, pharmacy, salon, services, electronics, cyber cafe) can be turned on or off in **Settings -> Business profile**. Turning one off keeps its data but hides its workflows. Dependencies are checked (for example electronics needs retail, cyber cafe needs services).
 - Currency is stored in the profile; amount labels still use KES formatting in this version.
 
 ### Backup and restore

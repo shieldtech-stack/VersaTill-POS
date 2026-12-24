@@ -12,7 +12,7 @@ This report tracks the code in this repository against the phased roadmap in [Ve
 | Phase 1 | Core engine and Retail MVP | Done for desk use; see gaps |
 | Phase 2 | Hardware, offline sync, cloud portal | Mostly done; RS-232 scale and USB ESC/POS printers open |
 | Phase 3 | Payments and fiscal compliance | In progress: split tender and customer credit/debtors done; local business server foundation (WO-VT-030), shared transaction authority (WO-VT-031), ledger/stock event consistency (WO-VT-032) and local server recovery (WO-VT-033) and the optional remote services boundary (WO-VT-034) done; M-Pesa Daraja and eTIMS not started |
-| Phase 4 | Vertical extension modules | Partly done: pharmacy FEFO, controlled-drug gate, kitchen tickets, staff commission; floor plan, modifiers, recipes, appointments, LAN sync not started |
+| Phase 4 | Vertical extension modules | Partly done: pharmacy FEFO, controlled-drug gate, kitchen tickets, staff commission; capability/module management done (WO-VT-041); floor plan, modifiers, recipes, appointments, LAN sync not started |
 | Phase 5 | Hardening and launch | In progress: first-run setup wizard done (WO-VT-040); packaging, load tests, KRA certification not started |
 
 ## What is built
@@ -214,6 +214,16 @@ Not started:
 - Added `getSetupStatus`, `saveSetupDraft`, `completeSetup`, `updateBusinessProfile` IPC/preload methods and `SetupWizard.tsx`. The owner account is a Manager with a 4 to 8 digit PIN. Demo PIN hints are hidden after a wizard-created installation.
 - Added `tests/setup.test.ts` (3 tests): fresh setup without demo data, resume-safe draft, combined types, owner login, printer and terminal settings, receipt header/footer, re-run protection; existing seeded database skips setup; authorised update of the business profile and permission checks. Test count is 129 passing.
 - Known limits: currency is stored in the profile but amount labels still use KES formatting; starter categories only, no starter catalogue items; full capability management is WO-VT-041.
+
+## Recent changes (WO-VT-041)
+
+- Added a capability/module registry in `src/shared/rules.ts` (`CAPABILITY_REGISTRY`, with id, label, description, dependencies and conflicts) and a re-export module `src/shared/capabilities.ts`. Capabilities are RETAIL, RESTAURANT, PHARMACY, SALON, SERVICES, ELECTRONICS and CYBER.
+- Added validation: unknown capabilities, missing dependencies (ELECTRONICS requires RETAIL; CYBER requires SERVICES) and incompatible combinations are rejected. `normalizeBusinessConfig` now validates the combination. Helpers `hasCapability`, `isCapabilityEnabled`, `capabilityDependencies`, `capabilityConflicts`, `resolveCapabilityDependencies`, `capabilityLabel`, `capabilityDescription`, `requireCapabilityEnabled` added with alias names.
+- `updateBusinessCapabilities` now recomputes feature flags and vertical preset like `updateBusinessProfile`, so toggling a capability hides or shows its workflows instead of only changing the stored list. Manager PIN still required.
+- Added `requireCapability` in repositories and gated capability-specific operations: pharmacy batch stock adjustments and batched catalog items require PHARMACY; kitchen/bar printing requires RESTAURANT. A disabled capability cannot be used through direct IPC/API calls.
+- Settings -> Business profile now shows capability descriptions, dependencies and explains why a toggle is disabled. Disabling a capability keeps historical data and only hides workflows.
+- Added `tests/capabilities.test.ts` (12 tests). Test count is 141 passing.
+- Known limits: dependencies are a small fixed set; no per-capability configuration beyond feature flags; disabling a capability does not remove existing catalog items or historical transactions.
 
 ## Recommended next steps
 

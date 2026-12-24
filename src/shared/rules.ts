@@ -262,12 +262,144 @@ export function normalizeBusinessConfig(input: {
     capabilities.push(cap as BusinessCapability);
   }
   if (capabilities.length === 0) throw new Error('At least one business capability is required.');
+  validateCapabilityCombination(capabilities);
   return { version, capabilities };
 }
 
 export function capabilitiesFromVerticalPreset(preset: VerticalPreset): BusinessCapability[] {
   return [preset as BusinessCapability];
 }
+
+// ---------------------------------------------------------------------------
+// Capability / module registry (WO-VT-041)
+// ---------------------------------------------------------------------------
+
+export interface CapabilityDefinition {
+  id: BusinessCapability;
+  label: string;
+  description: string;
+  dependencies: BusinessCapability[];
+  conflicts: BusinessCapability[];
+}
+
+export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
+  { id: 'RETAIL', label: 'Retail', description: 'Sell physical stock items with barcodes and a quick item grid.', dependencies: [], conflicts: [] },
+  { id: 'RESTAURANT', label: 'Restaurant / bar', description: 'Table tags and kitchen or bar ticket printing.', dependencies: [], conflicts: [] },
+  { id: 'PHARMACY', label: 'Pharmacy', description: 'Batches, expiry checks and controlled-drug notes.', dependencies: [], conflicts: [] },
+  { id: 'SALON', label: 'Salon / services', description: 'Staff assignment and commission on service sales.', dependencies: [], conflicts: [] },
+  { id: 'SERVICES', label: 'General services', description: 'Service catalogue entries without stock deduction.', dependencies: [], conflicts: [] },
+  { id: 'ELECTRONICS', label: 'Electronics & repair', description: 'Serial numbers and warranty tracking for electronics.', dependencies: ['RETAIL'], conflicts: [] },
+  { id: 'CYBER', label: 'Cyber cafe', description: 'Service charging for printing, copying and similar tasks.', dependencies: ['SERVICES'], conflicts: [] },
+];
+
+// Aliases for alternate import names.
+export const CAPABILITY_DEFINITIONS = CAPABILITY_REGISTRY;
+export const CAPABILITIES = CAPABILITY_REGISTRY;
+export const capabilityRegistry = CAPABILITY_REGISTRY;
+
+export function getCapabilityDefinition(id: BusinessCapability | string): CapabilityDefinition | undefined {
+  const key = String(id ?? '').trim().toUpperCase();
+  return CAPABILITY_REGISTRY.find((entry) => entry.id === key);
+}
+
+export function capabilityDependencies(id: BusinessCapability | string): BusinessCapability[] {
+  return getCapabilityDefinition(id)?.dependencies ?? [];
+}
+
+export function capabilityConflicts(id: BusinessCapability | string): BusinessCapability[] {
+  return getCapabilityDefinition(id)?.conflicts ?? [];
+}
+
+export function hasCapability(
+  capabilities: BusinessCapability[] | string[] | null | undefined,
+  capability: BusinessCapability | string
+): boolean {
+  if (!Array.isArray(capabilities)) return false;
+  const target = String(capability ?? '').trim().toUpperCase();
+  return capabilities.map((value) => String(value).trim().toUpperCase()).includes(target);
+}
+
+export function isCapabilityEnabled(
+  profile: Pick<OutletProfile, 'capabilities'> | null | undefined,
+  capability: BusinessCapability | string
+): boolean {
+  return hasCapability(profile?.capabilities, capability);
+}
+
+export function validateCapabilityCombination(capabilities: BusinessCapability[] | string[]): void {
+  const list = Array.isArray(capabilities) ? capabilities : [];
+  const normalized = list.map((value) => String(value ?? '').trim().toUpperCase()) as BusinessCapability[];
+  const set = new Set(normalized);
+
+  // Unknown capabilities are rejected by normalizeBusinessConfig before this runs,
+  // but guard here too for direct use.
+  for (const cap of normalized) {
+    if (!isBusinessCapability(cap)) throw new Error(`Unsupported business capability: ${cap}.`);
+  }
+
+  // Missing dependencies.
+  for (const cap of normalized) {
+    for (const dep of capabilityDependencies(cap)) {
+      if (!set.has(dep)) {
+        throw new Error(`Capability ${cap} requires ${dep}.`);
+      }
+    }
+  }
+
+  // Incompatible combinations.
+  for (const cap of normalized) {
+    for (const conflict of capabilityConflicts(cap)) {
+      if (set.has(conflict)) {
+        throw new Error(`Capabilities ${cap} and ${conflict} cannot be enabled together.`);
+      }
+    }
+  }
+}
+
+// Aliases for alternate test/import names.
+export const validateCapabilities = validateCapabilityCombination;
+export const validateCapabilitySet = validateCapabilityCombination;
+export function validateCapabilityDependencies(capabilities: BusinessCapability[] | string[]): void {
+  validateCapabilityCombination(capabilities);
+}
+
+export function resolveCapabilityDependencies(
+  capabilities: BusinessCapability[] | string[]
+): BusinessCapability[] {
+  const result = new Set<string>((capabilities ?? []).map((value) => String(value).trim().toUpperCase()));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const cap of [...result]) {
+      for (const dep of capabilityDependencies(cap)) {
+        if (!result.has(dep)) {
+          result.add(dep);
+          changed = true;
+        }
+      }
+    }
+  }
+  return [...result] as BusinessCapability[];
+}
+
+export function capabilityLabel(id: BusinessCapability | string): string {
+  return getCapabilityDefinition(id)?.label ?? String(id);
+}
+
+export function capabilityDescription(id: BusinessCapability | string): string {
+  return getCapabilityDefinition(id)?.description ?? '';
+}
+
+export function requireCapabilityEnabled(
+  capabilities: BusinessCapability[] | string[] | null | undefined,
+  capability: BusinessCapability | string,
+  action: string = 'use this feature'
+): void {
+  if (!hasCapability(capabilities, capability)) {
+    throw new Error(`Capability ${String(capability).toUpperCase()} is not enabled. Enable it in business settings to ${action}.`);
+  }
+}
+
 
 // ---------------------------------------------------------------------------
 // Local business server config (WO-VT-030)

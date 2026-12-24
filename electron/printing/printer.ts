@@ -202,6 +202,9 @@ export async function printKitchenTicket(
   const detail = getOrderDetail(orderId);
   if (!detail) return { ok: false, error: 'Order not found.' };
   const profile = getOutletProfile();
+  if (!profile.capabilities.includes('RESTAURANT')) {
+    return { ok: false, error: 'Restaurant capability is not enabled for this business.' };
+  }
   const config = getPrinterConfig();
   const target = route === 'BAR' ? config.bar : config.kitchen;
 
