@@ -214,7 +214,7 @@ export function getPayHeroConfig(): PayHeroConfig {
     const parsed = JSON.parse(row.value) as Partial<PayHeroConfig>;
     return {
       username: String(parsed.username ?? ''),
-      password: String(parsed.password ?? ''),
+      password: '', // never return the stored password to the client
       channelId: Number(parsed.channelId ?? 0) || 0,
       callbackUrl: String(parsed.callbackUrl ?? ''),
       enabled: parsed.enabled === true,
@@ -228,9 +228,19 @@ export function savePayHeroConfig(config: PayHeroConfig, managerPin?: string): P
   requirePermissionPin(managerPin ?? '', 'settings.manage', 'change PayHero settings');
   const db = getDb();
   const now = new Date().toISOString();
+  const existing = getPayHeroConfig();
+  // Re-read the stored password since getPayHeroConfig masks it.
+  let storedPassword = '';
+  try {
+    const db2 = getDb();
+    const r = db2.prepare("SELECT value FROM app_settings WHERE key = ?").get(PAYHERO_CONFIG_KEY) as { value: string } | undefined;
+    if (r) storedPassword = (JSON.parse(r.value) as any)?.password ?? '';
+  } catch {
+    storedPassword = '';
+  }
   const normalized: PayHeroConfig = {
     username: String(config?.username ?? '').trim(),
-    password: String(config?.password ?? ''),
+    password: String(config?.password ?? '').trim() !== '' ? String(config?.password) : storedPassword,
     channelId: Number(config?.channelId ?? 0) || 0,
     callbackUrl: String(config?.callbackUrl ?? '').trim(),
     enabled: config?.enabled === true,

@@ -259,37 +259,44 @@ export default function PayModal({
                       return;
                     }
                     setBusy(true);
+                    let tx: any;
                     try {
                       const merchantReference = `POS-${Date.now()}`;
-                      const tx = await window.posApi.initiateMpesaStkPush({
+                      tx = await window.posApi.initiateMpesaStkPush({
                         amountMinor: amount,
                         phone: phone.trim(),
                         merchantReference,
                       });
-                      // Poll for confirmation for up to 15 seconds.
-                      let confirmed = tx;
-                      for (let i = 0; i < 15; i++) {
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : String(err));
+                      setBusy(false);
+                      return;
+                    }
+                    setBusy(false);
+                    setError('STK push sent. Waiting for confirmation...');
+                    // Poll in the background so the modal stays usable.
+                    (async () => {
+                      let confirmed: any = tx;
+                      for (let i = 0; i < 30; i++) {
                         await new Promise((r) => setTimeout(r, 1000));
-                        const next = await window.posApi.getMpesaPaymentStatus(tx.providerReference || tx.id);
-                        if (next && (next.status === 'SUCCESS' || next.status === 'FAILED')) {
-                          confirmed = next;
-                          break;
+                        try {
+                          const next = await window.posApi.getMpesaPaymentStatus(tx.providerReference || tx.id);
+                          if (next) confirmed = next;
+                          if (next && (next.status === 'SUCCESS' || next.status === 'FAILED')) break;
+                        } catch {
+                          // Keep polling; transient errors should not abort.
                         }
-                        if (next) confirmed = next;
                       }
                       if (confirmed?.status === 'SUCCESS') {
                         updateRow(row.key, { ref: confirmed.mpesaReceipt || confirmed.providerReference });
+                        setError('');
                       } else if (confirmed?.status === 'FAILED') {
                         setError('STK push failed or was cancelled.');
                       } else {
                         setError('STK push sent. Payment not yet confirmed; enter the M-Pesa receipt manually.');
-                        updateRow(row.key, { ref: confirmed?.providerReference || row.ref });
+                        if (confirmed?.providerReference) updateRow(row.key, { ref: confirmed.providerReference });
                       }
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : String(err));
-                    } finally {
-                      setBusy(false);
-                    }
+                    })();
                   }}
                   title="Send M-Pesa STK push"
                 >
