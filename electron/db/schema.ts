@@ -742,9 +742,9 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_ppt_provider_ref ON payment_provider_transactions(provider_reference);
   `);
 
-    // WO-VT-042: electronics serial numbers and warranty.
+  // WO-VT-042: electronics serial numbers and warranty.
   const catalogColumns2 = db.prepare('PRAGMA table_info(catalog_items)').all() as Array<{ name: string }>;
-   if (!catalogColumns2.some((c) => c.name === 'is_serialized')) {
+  if (!catalogColumns2.some((c) => c.name === 'is_serialized')) {
     db.exec('ALTER TABLE catalog_items ADD COLUMN is_serialized INTEGER NOT NULL DEFAULT 0');
   }
   if (!catalogColumns2.some((c) => c.name === 'warranty_months')) {

@@ -217,6 +217,7 @@ test('splitOrder splits items into new order', () => {
 
   const originalItemCount = parked.items.length;
   assert.equal(originalItemCount, 2);
+  const originalGrandTotal = parked.order.grand_total_minor;
 
   // Split the first item into a new order
   const splitItem = parked.items[0];
@@ -231,11 +232,37 @@ test('splitOrder splits items into new order', () => {
   const original = repo.getOrderDetail(parked.order.id);
   assert.equal(original.items.length, 1);
 
-  // Totals should reconcile
-  const origTotal = original.order.grand_total_minor;
-  const newTotal = newOrder.order.grand_total_minor;
-  const combinedTotal = origTotal + newTotal;
-  assert.ok(combinedTotal > 0);
+  // Split bills must reconcile to the original order total.
+  assert.equal(original.order.grand_total_minor + newOrder.order.grand_total_minor, originalGrandTotal);
+  teardown(dir, db);
+});
+
+test('deleting a used modifier keeps order history', () => {
+  const { dir, db, repo } = setupDb();
+  const user = repo.verifyUserPin('1234');
+  repo.openShift(user.id, 0);
+
+  const group = repo.createModifierGroup({ name: 'Extras' }, '1234');
+  const mod = repo.createModifier({ modifier_group_id: group.id, name: 'Extra Sauce', price_delta_minor: 20 }, '1234');
+  const item = db.prepare("SELECT id FROM catalog_items WHERE item_type='STOCKED' LIMIT 1").get() as { id: string };
+
+  const detail = repo.completeCheckout({
+    user_id: user.id,
+    order_type: 'DIRECT_SALE',
+    items: [{
+      item_id: item.id,
+      quantity: 1,
+      discount_minor: 0,
+      modifiers: [{ modifier_id: mod.id, modifier_name: mod.name, price_delta_minor: mod.price_delta_minor }],
+    }],
+    payments: [{ payment_method: 'CASH', amount_minor: 99999, tendered_minor: 99999 }],
+  });
+
+  repo.deleteModifier(mod.id, '1234');
+  const after = repo.getOrderDetail(detail.order.id);
+  assert.equal(after.items[0].modifiers?.length, 1);
+  assert.equal(after.items[0].modifiers?.[0].modifier_name, 'Extra Sauce');
+  assert.equal(repo.listModifiers(group.id).length, 0);
   teardown(dir, db);
 });
 
