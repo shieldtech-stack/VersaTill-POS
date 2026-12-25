@@ -4359,3 +4359,119 @@ export function getExpenseSummary(shiftId?: string): any {
     by_method: byMethod,
   };
 }
+
+// --- WO-VT-046: salon appointment scheduling and visit history ---
+
+export interface AppointmentInput {
+  customer_id?: string | null;
+  staff_id?: string | null;
+  service_item_id?: string | null;
+  scheduled_at: string;
+  duration_mins?: number;
+  notes?: string | null;
+}
+
+export interface AppointmentRecord {
+  id: string;
+  customer_id: string | null;
+  staff_id: string | null;
+  service_item_id: string | null;
+  scheduled_at: string;
+  duration_mins: number;
+  status: 'BOOKED' | 'CHECKED_IN' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+  notes: string | null;
+  order_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export function createAppointment(input: AppointmentInput): AppointmentRecord {
+  const db = getDb();
+  const id = uuidv7();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO appointments (id, customer_id, staff_id, service_item_id, scheduled_at, duration_mins, status, notes, order_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'BOOKED', ?, NULL, ?, ?)
+  `).run(
+    id,
+    input.customer_id ?? null,
+    input.staff_id ?? null,
+    input.service_item_id ?? null,
+    input.scheduled_at,
+    input.duration_mins ?? 30,
+    input.notes?.trim() || null,
+    now,
+    now
+  );
+  return getAppointment(id)!;
+}
+
+export function getAppointment(id: string): AppointmentRecord | null {
+  const db = getDb();
+  return (db.prepare('SELECT * FROM appointments WHERE id = ?').get(id) as AppointmentRecord | undefined) ?? null;
+}
+
+export function listAppointments(opts?: { from?: string; to?: string; status?: string }): AppointmentRecord[] {
+  const db = getDb();
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (opts?.from) { clauses.push('scheduled_at >= ?'); params.push(opts.from); }
+  if (opts?.to) { clauses.push('scheduled_at <= ?'); params.push(opts.to); }
+  if (opts?.status) { clauses.push('status = ?'); params.push(opts.status); }
+  const where = clauses.length ? 'WHERE ' + clauses.join(' AND ') : '';
+  return db.prepare(`SELECT * FROM appointments ${where} ORDER BY scheduled_at ASC`).all(...params) as AppointmentRecord[];
+}
+
+export function updateAppointmentStatus(id: string, status: AppointmentRecord['status'], orderId?: string | null): AppointmentRecord | null {
+  const db = getDb();
+  const now = new Date().toISOString();
+  if (orderId !== undefined) {
+    db.prepare('UPDATE appointments SET status = ?, order_id = ?, updated_at = ? WHERE id = ?').run(status, orderId, now, id);
+  } else {
+    db.prepare('UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?').run(status, now, id);
+  }
+  return getAppointment(id);
+}
+
+export function cancelAppointment(id: string): AppointmentRecord | null {
+  return updateAppointmentStatus(id, 'CANCELLED');
+}
+
+export function deleteAppointment(id: string): void {
+  const db = getDb();
+  db.prepare('DELETE FROM appointments WHERE id = ?').run(id);
+}
+
+export function linkAppointmentToOrder(appointmentId: string, orderId: string): void {
+  updateAppointmentStatus(appointmentId, 'COMPLETED', orderId);
+}
+
+export interface CustomerVisit {
+  order_id: string;
+  order_number: number;
+  completed_at: string | null;
+  grand_total_minor: number;
+  items: Array<{ item_name: string; quantity: number; assigned_staff_name: string | null; commission_minor: number }>;
+}
+
+export function getCustomerVisitHistory(customerId: string, limit = 50): CustomerVisit[] {
+  const db = getDb();
+  const orders = db.prepare(`
+    SELECT id, order_number, completed_at, grand_total_minor
+    FROM orders
+    WHERE customer_id = ? AND status = 'COMPLETED'
+    ORDER BY completed_at DESC
+    LIMIT ?
+  `).all(customerId, limit) as Array<{ id: string; order_number: number; completed_at: string | null; grand_total_minor: number }>;
+  const itemStmt = db.prepare(`
+    SELECT item_name, quantity, assigned_staff_name, commission_minor
+    FROM order_items WHERE order_id = ?
+  `);
+  return orders.map((o) => ({
+    order_id: o.id,
+    order_number: o.order_number,
+    completed_at: o.completed_at,
+    grand_total_minor: o.grand_total_minor,
+    items: itemStmt.all(o.id) as CustomerVisit['items'],
+  }));
+}

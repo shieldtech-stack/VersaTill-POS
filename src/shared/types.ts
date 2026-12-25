@@ -1042,6 +1042,14 @@ export interface PosApi {
   listCatalog: (verticalFilter?: VerticalPreset | 'ALL') => Promise<CatalogItem[]>;
            listCategories: (verticalFilter?: VerticalPreset | 'ALL') => Promise<Category[]>;
       listAuditLog: (limit?: number, actorUserId?: string, action?: string) => Promise<AuditLogEntry[]>;
+  createAppointment: (input: any) => Promise<any>;
+  getAppointment: (id: string) => Promise<any>;
+  listAppointments: (opts?: any) => Promise<any[]>;
+  updateAppointmentStatus: (id: string, status: string, orderId?: string | null) => Promise<any>;
+  cancelAppointment: (id: string) => Promise<any>;
+  deleteAppointment: (id: string) => Promise<void>;
+  linkAppointmentToOrder: (appointmentId: string, orderId: string) => Promise<void>;
+  getCustomerVisitHistory: (customerId: string, limit?: number) => Promise<any[]>;
    createCategory: (name: string, verticalScope: string, colorHex: string | null, managerPin: string) => Promise<Category>;
    deleteCategory: (id: string, managerPin: string) => Promise<void>;
   parkOrder: (req: ParkOrderRequest) => Promise<OrderDetail>;

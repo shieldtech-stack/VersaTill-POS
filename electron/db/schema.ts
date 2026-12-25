@@ -854,6 +854,26 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log(action);
   `);
 
+  // Appointments (WO-VT-046): salon/service appointment scheduling.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS appointments (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT REFERENCES customers(id),
+      staff_id TEXT REFERENCES users(id),
+      service_item_id TEXT REFERENCES catalog_items(id),
+      scheduled_at TEXT NOT NULL,
+      duration_mins INTEGER NOT NULL DEFAULT 30,
+      status TEXT NOT NULL CHECK (status IN ('BOOKED','CHECKED_IN','COMPLETED','CANCELLED','NO_SHOW')) DEFAULT 'BOOKED',
+      notes TEXT,
+      order_id TEXT REFERENCES orders(id),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_appointments_scheduled ON appointments(scheduled_at);
+    CREATE INDEX IF NOT EXISTS idx_appointments_customer ON appointments(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_appointments_staff ON appointments(staff_id);
+  `);
+
   // Migration version tracking.
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`);
   const currentVersion = (db.prepare('SELECT MAX(version) as v FROM schema_migrations').get() as { v: number | null })?.v ?? 0;
@@ -877,5 +897,8 @@ export function runMigrations(db: Database.Database): void {
   }
   if (currentVersion < 8) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(8, new Date().toISOString());
+  }
+  if (currentVersion < 9) {
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(9, new Date().toISOString());
   }
 }

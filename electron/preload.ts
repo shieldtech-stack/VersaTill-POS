@@ -69,6 +69,17 @@ const posApi: PosApi = {
   listCategories: (verticalFilter) => ipcRenderer.invoke('pos:listCategories', verticalFilter),
   listAuditLog: (limit?: number, actorUserId?: string, action?: string) =>
     ipcRenderer.invoke('pos:listAuditLog', limit, actorUserId, action),
+  createAppointment: (input: any) => ipcRenderer.invoke('pos:createAppointment', input),
+  getAppointment: (id: string) => ipcRenderer.invoke('pos:getAppointment', id),
+  listAppointments: (opts?: any) => ipcRenderer.invoke('pos:listAppointments', opts),
+  updateAppointmentStatus: (id: string, status: string, orderId?: string | null) =>
+    ipcRenderer.invoke('pos:updateAppointmentStatus', id, status, orderId),
+  cancelAppointment: (id: string) => ipcRenderer.invoke('pos:cancelAppointment', id),
+  deleteAppointment: (id: string) => ipcRenderer.invoke('pos:deleteAppointment', id),
+  linkAppointmentToOrder: (appointmentId: string, orderId: string) =>
+    ipcRenderer.invoke('pos:linkAppointmentToOrder', appointmentId, orderId),
+  getCustomerVisitHistory: (customerId: string, limit?: number) =>
+    ipcRenderer.invoke('pos:getCustomerVisitHistory', customerId, limit),
   createCategory: (name: string, verticalScope: string, colorHex: string | null, managerPin: string) =>
     ipcRenderer.invoke('pos:createCategory', name, verticalScope, colorHex, managerPin),
   deleteCategory: (id: string, managerPin: string) => ipcRenderer.invoke('pos:deleteCategory', id, managerPin),

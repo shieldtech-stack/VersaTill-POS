@@ -243,6 +243,20 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:listAuditLog', (_e, limit?: number, actorUserId?: string, action?: string) =>
     repo.listAuditLog(limit, actorUserId, action)
   );
+  ipcMain.handle('pos:createAppointment', (_e, input: any) => repo.createAppointment(input));
+  ipcMain.handle('pos:getAppointment', (_e, id: string) => repo.getAppointment(id));
+  ipcMain.handle('pos:listAppointments', (_e, opts?: any) => repo.listAppointments(opts));
+  ipcMain.handle('pos:updateAppointmentStatus', (_e, id: string, status: string, orderId?: string | null) =>
+    repo.updateAppointmentStatus(id, status as any, orderId)
+  );
+  ipcMain.handle('pos:cancelAppointment', (_e, id: string) => repo.cancelAppointment(id));
+  ipcMain.handle('pos:deleteAppointment', (_e, id: string) => repo.deleteAppointment(id));
+  ipcMain.handle('pos:linkAppointmentToOrder', (_e, appointmentId: string, orderId: string) =>
+    repo.linkAppointmentToOrder(appointmentId, orderId)
+  );
+  ipcMain.handle('pos:getCustomerVisitHistory', (_e, customerId: string, limit?: number) =>
+    repo.getCustomerVisitHistory(customerId, limit)
+  );
   ipcMain.handle(
     'pos:createCategory',
     (_e, name: string, verticalScope: string, colorHex: string | null, managerPin: string) =>
