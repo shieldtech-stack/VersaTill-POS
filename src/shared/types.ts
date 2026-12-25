@@ -130,6 +130,21 @@ export interface Category {
   color_hex: string;
 }
 
+export interface AuditLogEntry {
+  id: string;
+  actor_user_id: string | null;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  permission: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  summary: string;
+  details_json: string | null;
+  created_at: string;
+}
+
+
 export interface SerialUnit {
   id: string;
   item_id: string;
@@ -1025,7 +1040,8 @@ export interface PosApi {
     countedFloatMinor: number
   ) => Promise<ZReportSummary>;
   listCatalog: (verticalFilter?: VerticalPreset | 'ALL') => Promise<CatalogItem[]>;
-     listCategories: (verticalFilter?: VerticalPreset | 'ALL') => Promise<Category[]>;
+           listCategories: (verticalFilter?: VerticalPreset | 'ALL') => Promise<Category[]>;
+      listAuditLog: (limit?: number, actorUserId?: string, action?: string) => Promise<AuditLogEntry[]>;
    createCategory: (name: string, verticalScope: string, colorHex: string | null, managerPin: string) => Promise<Category>;
    deleteCategory: (id: string, managerPin: string) => Promise<void>;
   parkOrder: (req: ParkOrderRequest) => Promise<OrderDetail>;

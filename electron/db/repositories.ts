@@ -123,7 +123,7 @@ export function getOutletProfile(): OutletProfile {
 }
 
 export function switchVerticalPreset(preset: VerticalPreset, businessName?: string, managerPin?: string): OutletProfile {
-  requirePermissionPin(managerPin ?? '', 'settings.manage', 'change the business preset');
+  requirePermissionPin(managerPin ?? '', 'settings.manage', 'change the business preset', { entityType: 'business_profile', summary: `Switched preset to ${preset}` });
   const db = getDb();
   const now = new Date().toISOString();
   const current = getOutletProfile();
@@ -469,7 +469,7 @@ export function applyPayHeroCallback(payload: any): PaymentProviderTransaction |
 }
 
 export function updateBusinessProfile(input: BusinessProfileInput, managerPin?: string): OutletProfile {
-  requirePermissionPin(managerPin ?? '', 'settings.manage', 'change the business profile');
+  requirePermissionPin(managerPin ?? '', 'settings.manage', 'change the business profile', { entityType: 'business_profile', summary: 'Business profile updated' });
   const db = getDb();
   const current = getOutletProfile();
   const businessName = String(input?.business_name ?? '').trim();
@@ -2238,7 +2238,7 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
 }
 
 export function voidOrder(orderId: string, managerPin: string, reason: string): OrderDetail {
-  const manager = requirePermissionPin(managerPin, 'order.void', 'void an order');
+  const manager = requirePermissionPin(managerPin, 'order.void', 'void an order', { entityType: 'order', entityId: orderId, summary: `Voided order ${orderId}` });
 
   const db = getDb();
   const now = new Date().toISOString();
@@ -2368,7 +2368,7 @@ export function voidOrder(orderId: string, managerPin: string, reason: string): 
 
 export function adjustStock(req: StockAdjustmentRequest, managerPin?: string): CatalogItem {
   const pin = managerPin ?? (req as StockAdjustmentRequest & { manager_pin?: string; managerPin?: string }).manager_pin ?? (req as StockAdjustmentRequest & { managerPin?: string }).managerPin;
-  requirePermissionPin(pin ?? '', 'stock.adjust', 'adjust stock');
+  requirePermissionPin(pin ?? '', 'stock.adjust', 'adjust stock', { entityType: 'catalog_item', entityId: req.item_id, summary: `Stock adjustment for item ${req.item_id}` });
   const db = getDb();
   const now = new Date().toISOString();
 
@@ -2449,13 +2449,82 @@ export function verifyPermissionPin(pin: string, permission: import('../../src/s
   return user;
 }
 
+export interface AuditEntry {
+  actorUserId?: string | null;
+  actorName?: string;
+  actorRole?: string;
+  action: string;
+  permission?: string;
+  entityType?: string | null;
+  entityId?: string | null;
+  summary?: string;
+  details?: unknown;
+}
+
+export function recordAudit(entry: AuditEntry): void {
+  const db = getDb();
+  const id = uuidv7();
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO audit_log (id, actor_user_id, actor_name, actor_role, action, permission, entity_type, entity_id, summary, details_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    entry.actorUserId ?? null,
+    entry.actorName ?? '',
+    entry.actorRole ?? '',
+    entry.action,
+    entry.permission ?? '',
+    entry.entityType ?? null,
+    entry.entityId ?? null,
+    entry.summary ?? entry.action,
+    entry.details != null ? JSON.stringify(entry.details) : null,
+    now
+  );
+}
+
+export function listAuditLog(limit = 200, actorUserId?: string, action?: string): import('../../src/shared/types').AuditLogEntry[] {
+  const db = getDb();
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (actorUserId) {
+    where.push('actor_user_id = ?');
+    params.push(actorUserId);
+  }
+  if (action) {
+    where.push('action = ?');
+    params.push(action);
+  }
+  let sql = 'SELECT * FROM audit_log';
+  if (where.length) sql += ' WHERE ' + where.join(' AND ');
+  sql += ' ORDER BY created_at DESC LIMIT ?';
+  params.push(limit);
+  return db.prepare(sql).all(...params) as import('../../src/shared/types').AuditLogEntry[];
+}
+
 export function requirePermissionPin(
   pin: string,
   permission: import('../../src/shared/rules').Permission,
-  action = 'perform this action'
+  action = 'perform this action',
+  audit?: { entityType?: string | null; entityId?: string | null; summary?: string; details?: unknown }
 ): User {
   const user = verifyPermissionPin(pin, permission);
   if (!user) throw new Error(`Manager PIN required to ${action}.`);
+  try {
+    recordAudit({
+      actorUserId: user.id,
+      actorName: user.full_name,
+      actorRole: user.role,
+      action,
+      permission,
+      entityType: audit?.entityType ?? null,
+      entityId: audit?.entityId ?? null,
+      summary: audit?.summary ?? action,
+      details: audit?.details,
+    });
+  } catch {
+    // Audit must never block the business action.
+  }
   return user;
 }
 

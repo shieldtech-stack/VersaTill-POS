@@ -10,6 +10,7 @@ import type {
   CashMovement,
   CatalogItem,
   CatalogItemInput,
+  AuditLogEntry,
   Category,
   Customer,
   CustomerHistory,
@@ -2273,7 +2274,7 @@ export function ShiftHandoverGate() {
 /* -------------------------------------------------------------------------- */
 
 type PrinterKind = 'receipt' | 'kitchen' | 'bar';
-type SettingsTab = PrinterKind | 'sync' | 'tax' | 'terminal' | 'local' | 'business' | 'payments';
+type SettingsTab = PrinterKind | 'sync' | 'tax' | 'terminal' | 'local' | 'business' | 'payments' | 'audit';
 
 function PrinterSettingsPane({
   kind,
@@ -2426,6 +2427,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [clientPairingCode, setClientPairingCode] = useState('');
   const [tab, setTab] = useState<SettingsTab>('receipt');
   const [message, setMessage] = useState('');
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
 
   useEffect(() => {
     window.posApi.getPayHeroConfig().then((c) => {
@@ -2514,6 +2516,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     setMessage('');
     setError('');
     if (next === 'local') void loadLocal();
+    if (next === 'audit') {
+      window.posApi.listAuditLog(200).then(setAuditLog).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+    }
   }
 
   async function saveLocalServer() {
@@ -2797,6 +2802,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     ['local', 'Business server'],
     ['sync', 'Remote services'],
     ['payments', 'Payments'],
+    ['audit', 'Audit log'],
   ];
 
   return (
@@ -2982,6 +2988,43 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   >
                     Save
                   </button>
+                </div>
+              </div>
+            )}
+            {tab === 'audit' && (
+              <div className="card" style={{ margin: 0 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Audit log</h3>
+                <p className="muted" style={{ fontSize: 12, margin: '0 0 10px' }}>
+                  Recent manager actions on this till.
+                </p>
+                <button className="btn small" onClick={() => window.posApi.listAuditLog(200).then(setAuditLog).catch((err) => setError(err instanceof Error ? err.message : String(err)))}>
+                  Refresh
+                </button>
+                <div style={{ maxHeight: 360, overflow: 'auto', marginTop: 10 }}>
+                  {auditLog.length === 0 ? (
+                    <div className="muted">No audit entries yet.</div>
+                  ) : (
+                    <table style={{ width: '100%', fontSize: 12 }}>
+                      <thead>
+                        <tr>
+                          <th>When</th>
+                          <th>Who</th>
+                          <th>Action</th>
+                          <th>Entity</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {auditLog.map((e) => (
+                          <tr key={e.id}>
+                            <td>{new Date(e.created_at).toLocaleString()}</td>
+                            <td>{e.actor_name || e.actor_user_id || '—'}</td>
+                            <td>{e.action}</td>
+                            <td>{e.entity_type ? `${e.entity_type}${e.entity_id ? ' ' + e.entity_id.slice(0, 8) : ''}` : '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             )}

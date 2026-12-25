@@ -240,6 +240,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:listCategories', (_e, verticalFilter?: VerticalPreset | 'ALL') =>
     repo.listCategories(verticalFilter)
   );
+  ipcMain.handle('pos:listAuditLog', (_e, limit?: number, actorUserId?: string, action?: string) =>
+    repo.listAuditLog(limit, actorUserId, action)
+  );
   ipcMain.handle(
     'pos:createCategory',
     (_e, name: string, verticalScope: string, colorHex: string | null, managerPin: string) =>

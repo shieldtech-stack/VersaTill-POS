@@ -67,6 +67,8 @@ const posApi: PosApi = {
     ipcRenderer.invoke('pos:closeShift', shiftId, closedByUserId, countedCashMinor, countedFloatMinor),
   listCatalog: (verticalFilter) => ipcRenderer.invoke('pos:listCatalog', verticalFilter),
   listCategories: (verticalFilter) => ipcRenderer.invoke('pos:listCategories', verticalFilter),
+  listAuditLog: (limit?: number, actorUserId?: string, action?: string) =>
+    ipcRenderer.invoke('pos:listAuditLog', limit, actorUserId, action),
   createCategory: (name: string, verticalScope: string, colorHex: string | null, managerPin: string) =>
     ipcRenderer.invoke('pos:createCategory', name, verticalScope, colorHex, managerPin),
   deleteCategory: (id: string, managerPin: string) => ipcRenderer.invoke('pos:deleteCategory', id, managerPin),
