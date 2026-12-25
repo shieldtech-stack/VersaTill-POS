@@ -55,7 +55,7 @@ export function PinDialog({
 }) {
   const [pin, setPin] = useState('');
   return (
-    <div className="modal-overlay" onClick={onCancel}>
+    <div className="modal-overlay" onClick={(e) => { e.stopPropagation(); onCancel(); }}>
       <div className="modal-card" style={{ width: 360, maxWidth: '95vw' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h2 style={{ margin: 0, fontSize: 16 }}>Manager PIN</h2>
