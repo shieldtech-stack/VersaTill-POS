@@ -1018,8 +1018,12 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
       setError('Enter a manager PIN to save catalog changes.');
       return;
     }
-    if (!sku.trim() || !name.trim()) {
-      setError('SKU and item name are required.');
+    if (!name.trim()) {
+      setError('Item name is required.');
+      return;
+    }
+    if (editingId && !sku.trim()) {
+      setError('SKU is required when editing an item.');
       return;
     }
     const priceMinor = Math.round(Number(price) * 100);
@@ -1139,8 +1143,8 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
                 <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
               <div>
-                <label className="field-label">SKU</label>
-                <input className="input" value={sku} onChange={(e) => setSku(e.target.value)} />
+                <label className="field-label">SKU (optional for new items)</label>
+                <input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="Leave blank to auto-generate" />
               </div>
               <div>
                 <label className="field-label">Barcode</label>

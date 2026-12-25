@@ -2493,10 +2493,43 @@ function assertCategoryExists(db: Database.Database, categoryId: string | null):
   if (!row) throw new Error('Selected category was not found.');
 }
 
+function skuPrefixForPreset(preset: string): string {
+  switch (preset) {
+    case 'RETAIL':
+      return 'RET';
+    case 'PHARMACY':
+      return 'PHM';
+    case 'RESTAURANT':
+      return 'RST';
+    case 'SALON':
+      return 'SLN';
+    default:
+      return 'ITM';
+  }
+}
+
+function nextCatalogSku(db: Database.Database, preset: string): string {
+  const prefix = skuPrefixForPreset(preset);
+  const rows = db.prepare("SELECT sku FROM catalog_items WHERE sku LIKE ?").all(`${prefix}-%`) as Array<{ sku: string }>;
+  let max = 0;
+  const pattern = new RegExp(`^${prefix}-(\\d+)$`);
+  for (const row of rows) {
+    const match = row.sku.match(pattern);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `${prefix}-${String(max + 1).padStart(3, '0')}`;
+}
+
 export function createCatalogItem(input: CatalogItemInput, managerPin: string): CatalogItem {
   const db = getDb();
   requirePermissionPin(managerPin, 'catalog.manage', 'add or edit catalog items');
-  const norm = normalizeCatalogInput(input);
+  const profile = getOutletProfile();
+  const scopePreset = input.vertical_scope && input.vertical_scope !== 'ALL' ? input.vertical_scope : profile.vertical_preset;
+  const inputWithSku =
+    input.sku && String(input.sku).trim()
+      ? input
+      : { ...input, sku: nextCatalogSku(db, scopePreset) };
+  const norm = normalizeCatalogInput(inputWithSku);
   if (norm.item_type === 'BATCHED') requireCapability('PHARMACY', 'add pharmacy items');
   if (norm.printer_route === 'KITCHEN' || norm.printer_route === 'BAR') requireCapability('RESTAURANT', 'use kitchen or bar printing');
   if (norm.is_serialized) requireCapability('ELECTRONICS', 'add serialized items');
