@@ -334,7 +334,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         notes: oi.notes ?? '',
         kitchenStatus: oi.kitchen_status,
         modifiers: (oi.modifiers ?? []).map((m) => ({
-          modifier_id: null,
+          modifier_id: m.modifier_id ?? null,
           modifier_name: m.modifier_name,
           price_delta_minor: m.price_delta_minor,
         })),

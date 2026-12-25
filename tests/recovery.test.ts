@@ -440,7 +440,7 @@ test('health endpoint reports database state and last backup, and data survives 
     const firstHealth = (await (await fetch(`${firstBase}/api/v1/health`)).json()) as any;
     assert.equal(firstHealth.ok, true);
     assert.equal(firstHealth.database, 'ok');
-    assert.equal(firstHealth.schema_version, 7);
+    assert.equal(firstHealth.schema_version, 8);
     assert.equal(firstHealth.last_backup_at, null);
     assert.equal(firstHealth.business_id, businessId);
 
@@ -467,7 +467,7 @@ test('health endpoint reports database state and last backup, and data survives 
     const afterRestart = (await (await fetch(`${secondBase}/api/v1/health`)).json()) as any;
     assert.equal(afterRestart.ok, true);
     assert.equal(afterRestart.database, 'ok');
-    assert.equal(afterRestart.schema_version, 7);
+    assert.equal(afterRestart.schema_version, 8);
     assert.equal(afterRestart.business_id, businessId);
     assert.equal(afterRestart.last_backup_at, secondHealth.last_backup_at);
     assert.equal(countRows(reopened, 'orders'), countsBefore.orders);

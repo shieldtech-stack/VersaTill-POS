@@ -292,7 +292,7 @@ export interface OrderItemRecord {
   notes: string | null;
   kitchen_status: 'NONE' | 'PENDING' | 'PRINTED';
   serial_number?: string | null;
-  modifiers?: Array<{ modifier_name: string; price_delta_minor: number }>;
+  modifiers?: Array<{ modifier_id?: string | null; modifier_name: string; price_delta_minor: number }>;
 }
 
 export interface PaymentRecord {

@@ -76,12 +76,20 @@ export function ReceiptModal({
           <div className="muted">{detail.order.order_number} • {detail.order.order_type}</div>
           <div className="sep-line" />
           {detail.items.map((item) => (
-            <div key={item.id} className="receipt-line">
-              <span>
-                {item.quantity} x {item.item_name}
-                {item.batch_number ? ` [${item.batch_number}]` : ''}
-              </span>
-              <span>{formatKes(item.line_total_minor)}</span>
+            <div key={item.id}>
+              <div className="receipt-line">
+                <span>
+                  {item.quantity} x {item.item_name}
+                  {item.batch_number ? ` [${item.batch_number}]` : ''}
+                </span>
+                <span>{formatKes(item.line_total_minor)}</span>
+              </div>
+              {(item.modifiers ?? []).map((m, idx) => (
+                <div key={idx} className="receipt-line muted" style={{ fontSize: 12, paddingLeft: 12 }}>
+                  <span>+ {m.modifier_name}</span>
+                  {m.price_delta_minor !== 0 && <span>{formatKes(m.price_delta_minor)}</span>}
+                </div>
+              ))}
             </div>
           ))}
           <div className="sep-line" />

@@ -689,9 +689,75 @@ export function deleteRecipe(id: string, managerPin?: string): void {
 }
 
 // ---------------------------------------------------------------------------
+// WO-VT-044D: ingredient deduction for recipes and linked modifier ingredients.
+// Every deduction is saved in order_item_ingredients with its batch, so void
+// and return reverse the exact stock that was taken, not the current recipe.
+// ---------------------------------------------------------------------------
+function deductIngredientStock(
+  db: Database.Database,
+  opts: {
+    source: 'RECIPE' | 'MODIFIER';
+    ingredientItemId: string;
+    quantity: number;
+    orderItemId: string;
+    userId: string;
+    orderId: string;
+    now: string;
+    profile: OutletProfile;
+    note: string;
+  }
+): void {
+  if (!(opts.quantity > 0)) return;
+  const ingredient = db.prepare('SELECT id, item_type FROM catalog_items WHERE id = ?').get(opts.ingredientItemId) as
+    | { id: string; item_type: string }
+    | undefined;
+  if (!ingredient || !isStockDeductedItemType(ingredient.item_type)) return;
+
+  const updateStockStmt = db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?');
+  const updateBatchStmt = db.prepare('UPDATE item_batches SET qty_remaining = qty_remaining - ? WHERE id = ?');
+  const batchesStmt = db.prepare(
+    'SELECT id, item_id, batch_number, expiry_date, qty_remaining, cost_price_minor FROM item_batches WHERE item_id = ? ORDER BY expiry_date ASC'
+  );
+  const insertMovementStmt = db.prepare(
+    `INSERT INTO stock_movements (id, item_id, batch_id, user_id, movement_type, qty_delta, reference_id, notes, created_at)
+     VALUES (?, ?, ?, ?, 'SALE_OUT', ?, ?, ?, ?)`
+  );
+  const insertUsageStmt = db.prepare(
+    'INSERT INTO order_item_ingredients (id, order_item_id, source, ingredient_item_id, quantity, batch_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+
+  const recordUse = (batchId: string | null, qty: number, notes: string): void => {
+    insertUsageStmt.run(uuidv7(), opts.orderItemId, opts.source, ingredient.id, qty, batchId, opts.now);
+    const movementId = uuidv7();
+    insertMovementStmt.run(movementId, ingredient.id, batchId, opts.userId, -qty, opts.orderId, notes, opts.now);
+    enqueueOutbox(db, 'STOCK_MOVEMENT', movementId, 'INSERT', {
+      id: movementId,
+      item_id: ingredient.id,
+      batch_id: batchId,
+      user_id: opts.userId,
+      movement_type: 'SALE_OUT',
+      qty_delta: -qty,
+      notes,
+      created_at: opts.now,
+    });
+  };
+
+  if (ingredient.item_type === 'BATCHED' && opts.profile.feature_flags.enableBatchesExpiry) {
+    const batches = batchesStmt.all(ingredient.id) as ItemBatch[];
+    const allocations = allocateFefoBatches(batches, opts.quantity, opts.profile.feature_flags.blockExpiredSales);
+    for (const alloc of allocations) {
+      updateBatchStmt.run(alloc.qtyTaken, alloc.batchId);
+      recordUse(alloc.batchId, alloc.qtyTaken, `${opts.note} (FEFO Batch ${alloc.batchNumber})`);
+    }
+    updateStockStmt.run(opts.quantity, ingredient.id);
+  } else {
+    updateStockStmt.run(opts.quantity, ingredient.id);
+    recordUse(null, opts.quantity, opts.note);
+  }
+}
+
 // WO-VT-044: recipe/BOM ingredient deduction on checkout.
 // Called inside the completeCheckout transaction for items that have recipes.
-// ---------------------------------------------------------------------------
 export function deductRecipeIngredients(
   db: Database.Database,
   parentItemId: string,
@@ -705,49 +771,101 @@ export function deductRecipeIngredients(
   const recipes = db.prepare('SELECT * FROM recipes_bom WHERE parent_item_id = ?').all(parentItemId) as RecipeBom[];
   if (recipes.length === 0) return;
   const lineNote = `Recipe ingredient for ${parentItemId} (line ${orderItemId})`;
-  const ingredientStmt = db.prepare('SELECT id, item_type FROM catalog_items WHERE id = ?');
-  const updateStockStmt = db.prepare('UPDATE catalog_items SET stock_qty = stock_qty - ? WHERE id = ?');
-  const updateBatchStmt = db.prepare('UPDATE item_batches SET qty_remaining = qty_remaining - ? WHERE id = ?');
-  const batchesStmt = db.prepare(
-    'SELECT id, item_id, batch_number, expiry_date, qty_remaining, cost_price_minor FROM item_batches WHERE item_id = ? ORDER BY expiry_date ASC'
-  );
-  const insertMovementStmt = db.prepare(
-    `INSERT INTO stock_movements (id, item_id, batch_id, user_id, movement_type, qty_delta, reference_id, notes, created_at)
-     VALUES (?, ?, ?, ?, 'SALE_OUT', ?, ?, ?, ?)`
-  );
-
   for (const recipe of recipes) {
-    const ingredient = ingredientStmt.get(recipe.ingredient_item_id) as { id: string; item_type: string } | undefined;
-    if (!ingredient || !isStockDeductedItemType(ingredient.item_type)) continue;
-    const ingredientQty = recipe.quantity_required * parentQty;
-    const recordMovement = (batchId: string | null, qty: number, notes: string): void => {
-      const movementId = uuidv7();
-      insertMovementStmt.run(movementId, ingredient.id, batchId, userId, -qty, orderId, notes, now);
-      enqueueOutbox(db, 'STOCK_MOVEMENT', movementId, 'INSERT', {
-        id: movementId,
-        item_id: ingredient.id,
-        batch_id: batchId,
-        user_id: userId,
-        movement_type: 'SALE_OUT',
-        qty_delta: -qty,
-        notes,
-        created_at: now,
-      });
-    };
-
-    if (ingredient.item_type === 'BATCHED' && profile.feature_flags.enableBatchesExpiry) {
-      const batches = batchesStmt.all(ingredient.id) as ItemBatch[];
-      const allocations = allocateFefoBatches(batches, ingredientQty, profile.feature_flags.blockExpiredSales);
-      for (const alloc of allocations) {
-        updateBatchStmt.run(alloc.qtyTaken, alloc.batchId);
-        recordMovement(alloc.batchId, alloc.qtyTaken, `${lineNote} (FEFO Batch ${alloc.batchNumber})`);
-      }
-      updateStockStmt.run(ingredientQty, ingredient.id);
-    } else {
-      updateStockStmt.run(ingredientQty, ingredient.id);
-      recordMovement(null, ingredientQty, lineNote);
-    }
+    deductIngredientStock(db, {
+      source: 'RECIPE',
+      ingredientItemId: recipe.ingredient_item_id,
+      quantity: recipe.quantity_required * parentQty,
+      orderItemId,
+      userId,
+      orderId,
+      now,
+      profile,
+      note: lineNote,
+    });
   }
+}
+
+// WO-VT-044D: modifier linked ingredient deduction on checkout.
+export function deductModifierIngredients(
+  db: Database.Database,
+  modifiers: ResolvedLineModifier[],
+  parentQty: number,
+  orderItemId: string,
+  userId: string,
+  orderId: string,
+  now: string,
+  profile: OutletProfile
+): void {
+  for (const modifier of modifiers) {
+    if (!modifier.linked_ingredient_item_id) continue;
+    deductIngredientStock(db, {
+      source: 'MODIFIER',
+      ingredientItemId: modifier.linked_ingredient_item_id,
+      quantity: modifier.linked_ingredient_qty * parentQty,
+      orderItemId,
+      userId,
+      orderId,
+      now,
+      profile,
+      note: `Modifier ingredient for ${modifier.modifier_name} (line ${orderItemId})`,
+    });
+  }
+}
+
+interface IngredientUsageRow {
+  ingredient_item_id: string;
+  quantity: number;
+  batch_id: string | null;
+  source: string;
+}
+
+function getIngredientUsage(db: Database.Database, orderItemId: string): IngredientUsageRow[] {
+  return db
+    .prepare('SELECT ingredient_item_id, quantity, batch_id, source FROM order_item_ingredients WHERE order_item_id = ?')
+    .all(orderItemId) as IngredientUsageRow[];
+}
+
+function ingredientLabel(source: string): string {
+  return source === 'MODIFIER' ? 'modifier ingredient' : 'recipe ingredient';
+}
+
+// WO-VT-044D: give back saved ingredient stock on void or return.
+function restoreIngredientUsage(
+  db: Database.Database,
+  usage: IngredientUsageRow,
+  quantity: number,
+  movementType: 'VOID_RETURN' | 'RETURN_IN',
+  userId: string,
+  referenceId: string,
+  notes: string,
+  now: string
+): void {
+  if (!(quantity > 0)) return;
+  const ingredient = db.prepare('SELECT item_type FROM catalog_items WHERE id = ?').get(usage.ingredient_item_id) as
+    | { item_type: string }
+    | undefined;
+  if (!ingredient || !isStockDeductedItemType(ingredient.item_type)) return;
+
+  db.prepare('UPDATE catalog_items SET stock_qty = stock_qty + ? WHERE id = ?').run(quantity, usage.ingredient_item_id);
+  if (usage.batch_id) {
+    db.prepare('UPDATE item_batches SET qty_remaining = qty_remaining + ? WHERE id = ?').run(quantity, usage.batch_id);
+  }
+  const movementId = uuidv7();
+  db.prepare(
+    `INSERT INTO stock_movements (id, item_id, batch_id, user_id, movement_type, qty_delta, reference_id, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(movementId, usage.ingredient_item_id, usage.batch_id, userId, movementType, quantity, referenceId, notes, now);
+  enqueueOutbox(db, 'STOCK_MOVEMENT', movementId, 'INSERT', {
+    id: movementId,
+    item_id: usage.ingredient_item_id,
+    batch_id: usage.batch_id,
+    user_id: userId,
+    movement_type: movementType,
+    qty_delta: quantity,
+    notes,
+    created_at: now,
+  });
 }
 
 export function listUsers(): User[] {
@@ -1141,9 +1259,9 @@ export function getOrderDetail(orderId: string): OrderDetail | null {
     .all(orderId) as OrderItemRecord[];
 
   // Populate modifiers for each order item (WO-VT-044)
-  const modStmt = db.prepare('SELECT modifier_name, price_delta_minor FROM order_item_modifiers WHERE order_item_id = ?');
+  const modStmt = db.prepare('SELECT modifier_id, modifier_name, price_delta_minor FROM order_item_modifiers WHERE order_item_id = ?');
   for (const item of items) {
-    item.modifiers = modStmt.all(item.id) as Array<{ modifier_name: string; price_delta_minor: number }>;
+    item.modifiers = modStmt.all(item.id) as Array<{ modifier_id: string | null; modifier_name: string; price_delta_minor: number }>;
   }
 
   const payments = db
@@ -1186,6 +1304,14 @@ interface StaffRow {
   commission_rate_bps: number;
 }
 
+interface ResolvedLineModifier {
+  modifier_id: string | null;
+  modifier_name: string;
+  price_delta_minor: number;
+  linked_ingredient_item_id: string | null;
+  linked_ingredient_qty: number;
+}
+
 interface ResolvedCartLine {
   line: CartLineInput;
   catalogItem: CatalogItem;
@@ -1194,6 +1320,8 @@ interface ResolvedCartLine {
   conversionFactor: number;
   baseQuantity: number;
   unitPriceMinor: number;
+  modifiers: ResolvedLineModifier[];
+  modifierDeltaMinor: number;
 }
 
 function resolveLineUom(
@@ -1234,11 +1362,127 @@ function resolveLineUom(
   return { uomId: conversion.uom_id, conversionFactor: factor, baseQuantity, unitPriceMinor };
 }
 
-function resolveCatalogAndStaff(db: Database.Database, items: CartLineInput[]): ResolvedCartLine[] {
+// WO-VT-044C: trusted modifier rules. Catalog modifiers are validated here;
+// names and price deltas always come from the database, not from the client.
+function resolveLineModifiers(
+  db: Database.Database,
+  catalogItem: CatalogItem,
+  line: CartLineInput,
+  heldSnapshots: Array<{ modifier_name: string; price_delta_minor: number }>
+): { modifiers: ResolvedLineModifier[]; modifierDeltaMinor: number } {
+  const requested = line.modifiers ?? [];
+  const linkedGroups = db
+    .prepare(
+      `SELECT mg.id, mg.name, mg.min_select, mg.max_select
+       FROM modifier_groups mg
+       JOIN item_modifier_groups img ON img.modifier_group_id = mg.id
+       WHERE img.item_id = ?`
+    )
+    .all(catalogItem.id) as Array<{ id: string; name: string; min_select: number; max_select: number }>;
+
+  const checkMin = (counts: Map<string, number>): void => {
+    for (const group of linkedGroups) {
+      if ((counts.get(group.id) ?? 0) < group.min_select) {
+        throw new Error(`Choose at least ${group.min_select} for ${group.name} (${catalogItem.name}).`);
+      }
+    }
+  };
+
+  if (requested.length === 0) {
+    checkMin(new Map());
+    return { modifiers: [], modifierDeltaMinor: 0 };
+  }
+
+  const getModifierStmt = db.prepare('SELECT * FROM modifiers WHERE id = ?');
+  const groupCounts = new Map<string, number>();
+  const seenIds = new Set<string>();
+  const usedSnapshots = new Set<number>();
+  const resolved: ResolvedLineModifier[] = [];
+
+  for (const entry of requested) {
+    const modifierId = String(entry?.modifier_id ?? '').trim();
+    if (modifierId) {
+      if (seenIds.has(modifierId)) throw new Error(`Modifier selected twice for ${catalogItem.name}.`);
+      seenIds.add(modifierId);
+      const row = getModifierStmt.get(modifierId) as Modifier | undefined;
+      if (!row) throw new Error(`Modifier not found for ${catalogItem.name}.`);
+      const group = linkedGroups.find((g) => g.id === row.modifier_group_id);
+      if (!group || row.is_active !== 1) {
+        throw new Error(`Modifier "${row.name}" is not available for ${catalogItem.name}.`);
+      }
+      const count = (groupCounts.get(group.id) ?? 0) + 1;
+      if (count > group.max_select) {
+        throw new Error(`Choose up to ${group.max_select} for ${group.name} (${catalogItem.name}).`);
+      }
+      groupCounts.set(group.id, count);
+      resolved.push({
+        modifier_id: row.id,
+        modifier_name: row.name,
+        price_delta_minor: Math.round(Number(row.price_delta_minor) || 0),
+        linked_ingredient_item_id: row.linked_ingredient_item_id ?? null,
+        linked_ingredient_qty: Number(row.linked_ingredient_qty) || 0,
+      });
+      continue;
+    }
+    // A modifier deleted after an order was held stays as a stored snapshot.
+    // Accept it only when the held order already has that exact snapshot.
+    const name = String(entry?.modifier_name ?? '').trim();
+    const requestedDelta = Math.round(Number(entry?.price_delta_minor) || 0);
+    const snapshotIndex = heldSnapshots.findIndex(
+      (s, i) =>
+        !usedSnapshots.has(i) &&
+        s.modifier_name === name &&
+        Math.round(Number(s.price_delta_minor) || 0) === requestedDelta
+    );
+    if (snapshotIndex < 0) {
+      throw new Error(`Modifier "${name || 'Unknown'}" is not available for ${catalogItem.name}.`);
+    }
+    usedSnapshots.add(snapshotIndex);
+    const snapshot = heldSnapshots[snapshotIndex];
+    resolved.push({
+      modifier_id: null,
+      modifier_name: snapshot.modifier_name,
+      price_delta_minor: Math.round(Number(snapshot.price_delta_minor) || 0),
+      linked_ingredient_item_id: null,
+      linked_ingredient_qty: 0,
+    });
+  }
+
+  checkMin(groupCounts);
+  return {
+    modifiers: resolved,
+    modifierDeltaMinor: resolved.reduce((s, m) => s + m.price_delta_minor, 0),
+  };
+}
+
+function storeLineModifiers(db: Database.Database, orderItemId: string, modifiers: ResolvedLineModifier[], now: string): void {
+  const stmt = db.prepare(
+    'INSERT INTO order_item_modifiers (id, order_item_id, modifier_id, modifier_name, price_delta_minor, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  for (const m of modifiers) {
+    stmt.run(uuidv7(), orderItemId, m.modifier_id, m.modifier_name, m.price_delta_minor, now);
+  }
+}
+
+function resolveCatalogAndStaff(
+  db: Database.Database,
+  items: CartLineInput[],
+  existingOrderId?: string | null
+): ResolvedCartLine[] {
   if (items.length === 0) throw new Error('Order must contain at least one item.');
 
   const getItemStmt = db.prepare('SELECT * FROM catalog_items WHERE id = ? AND is_active = 1');
   const getStaffStmt = db.prepare('SELECT id, full_name, commission_rate_bps FROM users WHERE id = ?');
+  const heldSnapshots = existingOrderId
+    ? (db
+        .prepare(
+          `SELECT oim.modifier_name, oim.price_delta_minor
+           FROM order_item_modifiers oim
+           JOIN order_items oi ON oi.id = oim.order_item_id
+           WHERE oi.order_id = ? AND oim.modifier_id IS NULL`
+        )
+        .all(existingOrderId) as Array<{ modifier_name: string; price_delta_minor: number }>)
+    : [];
 
   return items.map((line) => {
     const catalogItem = getItemStmt.get(line.item_id) as CatalogItem | undefined;
@@ -1249,7 +1493,13 @@ function resolveCatalogAndStaff(db: Database.Database, items: CartLineInput[]): 
     if (line.assigned_staff_id) {
       staff = (getStaffStmt.get(line.assigned_staff_id) as StaffRow | undefined) ?? null;
     }
-    return { line, catalogItem, staff, ...resolveLineUom(db, catalogItem, line) };
+    return {
+      line,
+      catalogItem,
+      staff,
+      ...resolveLineUom(db, catalogItem, line),
+      ...resolveLineModifiers(db, catalogItem, line, heldSnapshots),
+    };
   });
 }
 
@@ -1262,9 +1512,10 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
   const now = new Date().toISOString();
 
   const orderId = db.transaction(() => {
-    const resolved = resolveCatalogAndStaff(db, req.items);
+    const resolved = resolveCatalogAndStaff(db, req.items, req.existing_order_id ?? null);
     // Capability gates: a disabled capability cannot be used even via direct IPC.
     if (req.table_tag?.trim()) requireCapability('RESTAURANT', 'use table tags');
+    if (resolved.some(({ modifiers }) => modifiers.length > 0)) requireCapability('RESTAURANT', 'use item modifiers');
     if (resolved.some(({ line }) => line.assigned_staff_id)) requireCapability('SALON', 'assign staff');
     if (resolved.some(({ catalogItem }) => catalogItem.item_type === 'BATCHED')) requireCapability('PHARMACY', 'sell pharmacy items');
     if (resolved.some(({ catalogItem }) => (catalogItem.is_serialized ?? 0) === 1)) requireCapability('ELECTRONICS', 'sell serialized items');
@@ -1314,10 +1565,12 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
       ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    for (const { line, catalogItem, staff, uomId, baseQuantity, unitPriceMinor } of resolved) {
+    for (const { line, catalogItem, staff, uomId, baseQuantity, unitPriceMinor, modifiers, modifierDeltaMinor } of resolved) {
+      // Modifier price deltas apply to the line unit price (matches checkout).
+      const adjustedUnitPrice = unitPriceMinor + modifierDeltaMinor;
       const calc = calculateLineTotals({
         quantity: line.quantity,
-        unitPriceMinor,
+        unitPriceMinor: adjustedUnitPrice,
         discountMinor: line.discount_minor,
         taxRateBps: profile.feature_flags.vatRegistered ? catalogItem.tax_rate_bps : 0,
         taxMode: profile.feature_flags.defaultTaxMode,
@@ -1333,8 +1586,9 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
         line.kitchen_status ??
         (profile.feature_flags.enableKitchenTicket && catalogItem.printer_route !== 'RECEIPT' ? 'PENDING' : 'NONE');
 
+      const orderItemId = uuidv7();
       insertLine.run(
-        uuidv7(),
+        orderItemId,
         targetOrderId,
         catalogItem.id,
         staff?.id ?? null,
@@ -1352,6 +1606,7 @@ export function parkOrder(req: ParkOrderRequest): OrderDetail {
         line.notes ?? null,
         defaultKitchenStatus
       );
+      storeLineModifiers(db, orderItemId, modifiers, now);
     }
 
     db.prepare(`
@@ -1498,10 +1753,11 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
   const now = new Date().toISOString();
 
   const orderId = db.transaction(() => {
-    const resolved = resolveCatalogAndStaff(db, req.items);
+    const resolved = resolveCatalogAndStaff(db, req.items, req.existing_order_id ?? null);
 
     // Capability gates: a disabled capability cannot be used even via direct IPC.
     if (req.table_tag?.trim()) requireCapability('RESTAURANT', 'use table tags');
+    if (resolved.some(({ modifiers }) => modifiers.length > 0)) requireCapability('RESTAURANT', 'use item modifiers');
     if (resolved.some(({ line }) => line.assigned_staff_id)) requireCapability('SALON', 'assign staff');
     if (resolved.some(({ catalogItem }) => catalogItem.item_type === 'BATCHED')) requireCapability('PHARMACY', 'sell pharmacy items');
     if (resolved.some(({ catalogItem }) => (catalogItem.is_serialized ?? 0) === 1)) requireCapability('ELECTRONICS', 'sell serialized items');
@@ -1617,7 +1873,7 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    for (const { line, catalogItem, staff, uomId, conversionFactor, baseQuantity, unitPriceMinor } of resolved) {
+    for (const { line, catalogItem, staff, uomId, conversionFactor, baseQuantity, unitPriceMinor, modifiers, modifierDeltaMinor } of resolved) {
       // Serial number validation for serialized items.
       if ((catalogItem.is_serialized ?? 0) === 1) {
         const serials = (line.serial_numbers ?? []).map((s) => String(s ?? '').trim()).filter(Boolean);
@@ -1636,16 +1892,7 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
       const staffCommissionBps =
         profile.feature_flags.enableStaffCommission && staff ? staff.commission_rate_bps : 0;
       // Modifier price deltas apply to every line, including batched lines (WO-VT-044).
-      const modifierDelta = (line.modifiers ?? []).reduce((s, m) => s + (m.price_delta_minor ?? 0), 0);
-      const adjustedUnitPrice = unitPriceMinor + modifierDelta;
-      const insertModifierStmt = db.prepare(
-        'INSERT INTO order_item_modifiers (id, order_item_id, modifier_id, modifier_name, price_delta_minor, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-      );
-      const storeModifiers = (orderItemId: string): void => {
-        for (const m of line.modifiers ?? []) {
-          insertModifierStmt.run(uuidv7(), orderItemId, m.modifier_id ?? null, m.modifier_name, m.price_delta_minor ?? 0, now);
-        }
-      };
+      const adjustedUnitPrice = unitPriceMinor + modifierDeltaMinor;
 
       if (catalogItem.item_type === 'BATCHED' && profile.feature_flags.enableBatchesExpiry) {
         const batches = getBatchesStmt.all(catalogItem.id) as ItemBatch[];
@@ -1700,7 +1947,8 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
             line.notes ?? null,
             'NONE'
           );
-          storeModifiers(orderItemId);
+          storeLineModifiers(db, orderItemId, modifiers, now);
+          deductModifierIngredients(db, modifiers, alloc.qtyTaken, orderItemId, req.user_id, targetOrderId, now, profile);
 
           updateBatchStmt.run(alloc.qtyTaken, alloc.batchId);
           updateStockStmt.run(alloc.qtyTaken, catalogItem.id);
@@ -1763,7 +2011,8 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
           line.notes ?? null,
           line.kitchen_status ?? 'NONE'
         );
-        storeModifiers(orderItemId);
+        storeLineModifiers(db, orderItemId, modifiers, now);
+        deductModifierIngredients(db, modifiers, baseQuantity, orderItemId, req.user_id, targetOrderId, now, profile);
 
         // Mark serialized units as sold.
         if ((catalogItem.is_serialized ?? 0) === 1) {
@@ -2024,46 +2273,19 @@ export function voidOrder(orderId: string, managerPin: string, reason: string): 
           created_at: now,
         });
       }
-            // Restore recipe ingredient stock (WO-VT-044)
+      // Restore recipe and modifier ingredient stock from the saved checkout snapshot (WO-VT-044D).
       for (const line of detail.items) {
-        const recipes = db.prepare('SELECT * FROM recipes_bom WHERE parent_item_id = ?').all(line.item_id) as RecipeBom[];
-        for (const recipe of recipes) {
-          const ingredientQty = recipe.quantity_required * (line.base_quantity ?? line.quantity);
-          const ingredient = db.prepare('SELECT item_type FROM catalog_items WHERE id = ?').get(recipe.ingredient_item_id) as { item_type: string } | undefined;
-          if (!ingredient || !isStockDeductedItemType(ingredient.item_type)) continue;
-          restoreStock.run(ingredientQty, recipe.ingredient_item_id);
-          // Restore batch quantities for this line's batched recipe ingredients (FEFO reversal).
-          if (ingredient.item_type === 'BATCHED') {
-            const batches = db.prepare(
-              `SELECT batch_id, SUM(qty_delta) AS qty_delta FROM stock_movements
-               WHERE reference_id = ? AND item_id = ? AND movement_type = 'SALE_OUT' AND batch_id IS NOT NULL AND notes LIKE ?
-               GROUP BY batch_id`
-            ).all(orderId, recipe.ingredient_item_id, `% (line ${line.id})%`) as Array<{ batch_id: string; qty_delta: number }>;
-            for (const batch of batches) {
-              restoreBatch.run(-batch.qty_delta, batch.batch_id);
-            }
-          }
-          const movementId = uuidv7();
-          insertMove.run(
-            movementId,
-            recipe.ingredient_item_id,
-            null,
+        for (const usage of getIngredientUsage(db, line.id)) {
+          restoreIngredientUsage(
+            db,
+            usage,
+            usage.quantity,
+            'VOID_RETURN',
             manager.id,
-            ingredientQty,
             orderId,
-            `Void return (recipe ingredient): ${reason}`,
+            `Void return (${ingredientLabel(usage.source)}): ${reason}`,
             now
           );
-          enqueueOutbox(db, 'STOCK_MOVEMENT', movementId, 'INSERT', {
-            id: movementId,
-            item_id: recipe.ingredient_item_id,
-            batch_id: null,
-            user_id: manager.id,
-            movement_type: 'VOID_RETURN',
-            qty_delta: ingredientQty,
-            notes: `Void return (recipe ingredient): ${reason}`,
-            created_at: now,
-          });
         }
       }
 
@@ -2965,50 +3187,21 @@ export function processReturn(req: any, ctx?: TerminalContext): ReturnDetail {
           created_at: now,
         });
       }
-      // Restore recipe ingredient stock for returned items (WO-VT-044)
-      const recipes = db.prepare('SELECT * FROM recipes_bom WHERE parent_item_id = ?').all(orig.item_id) as any[];
-      for (const recipe of recipes) {
-        const ingredientBaseQty =
-          orig.base_quantity != null && orig.quantity > 0
-            ? Math.round(recipe.quantity_required * baseQty * 1e6) / 1e6
-            : recipe.quantity_required * rl.quantity;
-        const ingredientMeta = itemTypeStmt.get(recipe.ingredient_item_id) as { item_type: string } | undefined;
-        if (!ingredientMeta || !isStockDeductedItemType(ingredientMeta.item_type)) continue;
-        restoreStock.run(ingredientBaseQty, recipe.ingredient_item_id);
-        // Restore batch quantities for batched recipe ingredients, in proportion to the returned quantity.
-        if (ingredientMeta.item_type === 'BATCHED') {
-          const origBaseQty = orig.base_quantity != null && orig.quantity > 0 ? orig.base_quantity : orig.quantity;
-          const fraction = origBaseQty > 0 ? Math.min(1, baseQty / origBaseQty) : 0;
-          const saleBatches = db.prepare(
-            `SELECT batch_id, SUM(qty_delta) AS qty_delta FROM stock_movements
-             WHERE reference_id = ? AND item_id = ? AND movement_type = 'SALE_OUT' AND batch_id IS NOT NULL AND notes LIKE ?
-             GROUP BY batch_id`
-          ).all(detail.order.id, recipe.ingredient_item_id, `% (line ${orig.id})%`) as Array<{ batch_id: string; qty_delta: number }>;
-          for (const batch of saleBatches) {
-            restoreBatch.run(-batch.qty_delta * fraction, batch.batch_id);
-          }
-        }
-        const movementId = uuidv7();
-        insertMove.run(
-          movementId,
-          recipe.ingredient_item_id,
-          null,
+      // Restore recipe and modifier ingredient stock from the saved checkout snapshot (WO-VT-044D).
+      const origBaseQty = orig.base_quantity != null && orig.quantity > 0 ? orig.base_quantity : orig.quantity;
+      const returnFraction = origBaseQty > 0 ? Math.min(1, baseQty / origBaseQty) : 0;
+      for (const usage of getIngredientUsage(db, orig.id)) {
+        const restoreQty = Math.round(usage.quantity * returnFraction * 1e6) / 1e6;
+        restoreIngredientUsage(
+          db,
+          usage,
+          restoreQty,
+          'RETURN_IN',
           norm.userId,
-          ingredientBaseQty,
           newReturnId,
-          `Return ${returnNumber} recipe ingredient`,
+          `Return ${returnNumber} ${ingredientLabel(usage.source)}`,
           now
         );
-        enqueueOutbox(db, 'STOCK_MOVEMENT', movementId, 'INSERT', {
-          id: movementId,
-          item_id: recipe.ingredient_item_id,
-          batch_id: null,
-          user_id: norm.userId,
-          movement_type: 'RETURN_IN',
-          qty_delta: ingredientBaseQty,
-          notes: `Return ${returnNumber} recipe ingredient`,
-          created_at: now,
-        });
       }
     }
 

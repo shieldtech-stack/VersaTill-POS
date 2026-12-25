@@ -270,3 +270,31 @@ Not started:
 - Added PayHero M-Pesa provider boundary and adapter: settings storage (`payhero_config`), `payment_provider_transactions` table, repository functions, PayHero STK push initiation and status query, callback receiver in the local business server, and IPC/preload bindings.
 - Settings -> Payments tab configures PayHero; PayModal can send an STK push and poll for confirmation. Sales are recorded only after a confirmed payment; manual M-Pesa reference entry still works.
 - Added `tests/payhero.test.ts` (3 tests). Test count is 144 passing.
+
+## Recent changes (WO-VT-044 held-order modifier fix)
+
+- Held orders now store selected modifiers with their `modifier_id`, so loading a held order keeps the saved choices and editing does not add a second copy of the same modifier.
+- `parkOrder` adds the modifier delta to the line unit price, the same way checkout does, and stores the base `unit_price_minor`.
+- `getOrderDetail` returns `modifier_id` for each saved modifier.
+- The Sale Complete preview shows modifiers under each item as indented sub-lines with `+ name` and the price delta.
+- Added a held-order edit test in `tests/restaurant.test.ts`.
+
+## Recent changes (WO-VT-044C)
+
+- Modifiers are now checked on the server side in `resolveLineModifiers` (`electron/db/repositories.ts`) for both checkout and held orders.
+- A modifier with a catalog id must exist, be active, and belong to a modifier group linked to the item. Its name and price delta come from the database, not from the client request.
+- Group limits are enforced: the line must pick at least `min_select` and at most `max_select` modifiers for each group linked to the item.
+- Modifiers need the RESTAURANT capability. A sale or held order with modifiers is rejected when RESTAURANT is disabled, including through the local business server.
+- A modifier that was deleted after an order was held stays on the held order as a saved snapshot. Checkout accepts that snapshot only with its stored name and price delta; a changed price is rejected.
+- Updated and added tests in `tests/restaurant.test.ts` (16 tests pass): catalog price is used instead of client values, capability gate, unknown/inactive/unlinked modifier rejection, min/max selection limits, and held-order checkout with a deleted modifier snapshot.
+- Known limits: modifier `linked_ingredient_item_id` stock is not deducted yet. Recipe reversal still reads the current recipe list instead of a saved snapshot (next: WO-VT-044D).
+
+## Recent changes (WO-VT-044D)
+
+- Added the `order_item_ingredients` table (schema version 8). Each checkout saves every recipe and modifier ingredient deduction for the order line: ingredient item, quantity, batch (when FEFO is used) and source (`RECIPE` or `MODIFIER`).
+- Modifier linked ingredient stock is now deducted on checkout. Each active modifier with `linked_ingredient_item_id` and `linked_ingredient_qty` takes that quantity times the sold line quantity. Batched ingredients use FEFO when batch expiry is on.
+- Void and partial return now restore ingredient stock from the saved snapshot rows, not from the current `recipes_bom` list. A recipe or modifier changed after the sale does not change what is restored.
+- Batched ingredient reversal now restores the saved batch and quantity directly. Partial returns restore a proportional share of each saved ingredient row.
+- Added tests in `tests/restaurant.test.ts`: modifier ingredient deduction and void restore, partial return restore after the modifier changes, batched modifier ingredient void restore, and recipe snapshot reversal on void and return after the recipe changes.
+- Updated `tests/recovery.test.ts` and `tests/localServer.test.ts` for schema version 8.
+- Known limits: orders completed before version 8 have no ingredient snapshot, so void and return do not restore recipe or modifier ingredients for those orders. Server stock enforcement does not count recipe or modifier ingredient demand.

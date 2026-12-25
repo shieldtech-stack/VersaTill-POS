@@ -819,6 +819,21 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_oim_order_item ON order_item_modifiers(order_item_id);
   `);
 
+  // WO-VT-044D: saved ingredient usage per order line (recipe and modifier ingredients).
+  // Void and return reverse stock from these rows, not from the current recipe list.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS order_item_ingredients (
+      id TEXT PRIMARY KEY,
+      order_item_id TEXT NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK (source IN ('RECIPE', 'MODIFIER')),
+      ingredient_item_id TEXT NOT NULL REFERENCES catalog_items(id),
+      quantity REAL NOT NULL,
+      batch_id TEXT REFERENCES item_batches(id),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_oii_order_item ON order_item_ingredients(order_item_id);
+  `);
+
   // Migration version tracking.
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`);
   const currentVersion = (db.prepare('SELECT MAX(version) as v FROM schema_migrations').get() as { v: number | null })?.v ?? 0;
@@ -839,5 +854,8 @@ export function runMigrations(db: Database.Database): void {
   }
   if (currentVersion < 7) {
     db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(7, new Date().toISOString());
+  }
+  if (currentVersion < 8) {
+    db.prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(8, new Date().toISOString());
   }
 }
