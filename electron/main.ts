@@ -240,6 +240,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('pos:listCategories', (_e, verticalFilter?: VerticalPreset | 'ALL') =>
     repo.listCategories(verticalFilter)
   );
+  ipcMain.handle(
+    'pos:createCategory',
+    (_e, name: string, verticalScope: string, colorHex: string | null, managerPin: string) =>
+      repo.createCategory(name, verticalScope, colorHex, managerPin)
+  );
+  ipcMain.handle('pos:deleteCategory', (_e, id: string, managerPin: string) => repo.deleteCategory(id, managerPin));
   ipcMain.handle('pos:parkOrder', (_e, req: ParkOrderRequest) => repo.parkOrder(req));
   ipcMain.handle('pos:completeCheckout', (_e, req: CheckoutRequest) =>
     localClient.isClientRoutingEnabled() ? localClient.completeCheckout(req) : repo.completeCheckout(req)

@@ -1025,7 +1025,9 @@ export interface PosApi {
     countedFloatMinor: number
   ) => Promise<ZReportSummary>;
   listCatalog: (verticalFilter?: VerticalPreset | 'ALL') => Promise<CatalogItem[]>;
-  listCategories: (verticalFilter?: VerticalPreset | 'ALL') => Promise<Category[]>;
+     listCategories: (verticalFilter?: VerticalPreset | 'ALL') => Promise<Category[]>;
+   createCategory: (name: string, verticalScope: string, colorHex: string | null, managerPin: string) => Promise<Category>;
+   deleteCategory: (id: string, managerPin: string) => Promise<void>;
   parkOrder: (req: ParkOrderRequest) => Promise<OrderDetail>;
   completeCheckout: (req: CheckoutRequest) => Promise<OrderDetail>;
   listOrders: (status?: OrderStatus | 'ALL', shiftId?: string) => Promise<OrderRecord[]>;

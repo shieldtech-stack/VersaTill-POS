@@ -868,6 +868,10 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<CatalogItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryScope, setNewCategoryScope] = useState<'ALL' | VerticalPreset>('ALL');
+  const [newCategoryColor, setNewCategoryColor] = useState('#334155');
+  const [categoryBusy, setCategoryBusy] = useState(false);
 
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
@@ -907,6 +911,51 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.vertical_preset]);
+
+  async function handleCreateCategory() {
+    setError('');
+    setMessage('');
+    const pin = managerPin.trim();
+    if (!pin) {
+      setError('Enter a manager PIN to add a category.');
+      return;
+    }
+    if (!newCategoryName.trim()) {
+      setError('Category name is required.');
+      return;
+    }
+    setCategoryBusy(true);
+    try {
+      await window.posApi.createCategory(newCategoryName.trim(), newCategoryScope, newCategoryColor, pin);
+      setNewCategoryName('');
+      setMessage('Added category.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCategoryBusy(false);
+    }
+  }
+
+  async function handleDeleteCategory(id: string) {
+    setError('');
+    setMessage('');
+    const pin = managerPin.trim();
+    if (!pin) {
+      setError('Enter a manager PIN to remove a category.');
+      return;
+    }
+    setCategoryBusy(true);
+    try {
+      await window.posApi.deleteCategory(id, pin);
+      setMessage('Removed category.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCategoryBusy(false);
+    }
+  }
 
   function beginCreate() {
     setEditingId(null);
@@ -1107,6 +1156,57 @@ export function CatalogModal({ onClose }: { onClose: () => void }) {
                     </option>
                   ))}
                 </select>
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <label className="field-label">Add category</label>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: 140 }}
+                    placeholder="Category name"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                  />
+                  <select
+                    className="input"
+                    style={{ width: 150 }}
+                    value={newCategoryScope}
+                    onChange={(e) => setNewCategoryScope(e.target.value as 'ALL' | VerticalPreset)}
+                  >
+                    <option value="ALL">All</option>
+                    <option value="RETAIL">Retail</option>
+                    <option value="RESTAURANT">Restaurant</option>
+                    <option value="PHARMACY">Pharmacy</option>
+                    <option value="SALON">Salon</option>
+                  </select>
+                  <input
+                    type="color"
+                    value={newCategoryColor}
+                    onChange={(e) => setNewCategoryColor(e.target.value)}
+                    style={{ width: 40, height: 34, padding: 2, border: '1px solid #334155', borderRadius: 6, background: '#0f172a' }}
+                  />
+                  <button className="btn small active" disabled={categoryBusy} onClick={() => void handleCreateCategory()}>
+                    Add
+                  </button>
+                </div>
+                {categories.length > 0 && (
+                  <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {categories.map((cat) => (
+                      <span key={cat.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 6, background: '#0f172a', border: '1px solid #334155', fontSize: 12 }}>
+                        <span style={{ width: 10, height: 10, borderRadius: 3, background: cat.color_hex }} />
+                        {cat.name}
+                        <button
+                          className="btn small"
+                          style={{ padding: '0 4px', minWidth: 0 }}
+                          disabled={categoryBusy}
+                          onClick={() => void handleDeleteCategory(cat.id)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <div>
                 <label className="field-label">Generic name</label>

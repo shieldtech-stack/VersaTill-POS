@@ -1191,6 +1191,63 @@ export function listCategories(verticalFilter?: VerticalPreset | 'ALL'): Categor
     .all(verticalFilter) as Category[];
 }
 
+export function createCategory(
+  name: string,
+  verticalScope: string,
+  colorHex: string | null,
+  managerPin: string
+): Category {
+  const db = getDb();
+  requirePermissionPin(managerPin, 'catalog.manage', 'add categories');
+  const cleanName = String(name ?? '').trim();
+  if (!cleanName) throw new Error('Category name is required.');
+  const scope = String(verticalScope ?? 'ALL').trim().toUpperCase();
+  if (!['ALL', 'RETAIL', 'RESTAURANT', 'PHARMACY', 'SALON'].includes(scope)) {
+    throw new Error('Invalid category scope.');
+  }
+  const color = String(colorHex ?? '').trim() || '#334155';
+  const id = uuidv7();
+  const sortOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM categories').get() as { n: number }).n;
+
+  db.transaction(() => {
+    const dupe = db
+      .prepare('SELECT 1 FROM categories WHERE lower(name) = lower(?) AND vertical_scope = ?')
+      .get(cleanName, scope);
+    if (dupe) throw new Error(`Category "${cleanName}" already exists.`);
+    db.prepare('INSERT INTO categories (id, name, vertical_scope, color_hex, sort_order) VALUES (?, ?, ?, ?, ?)').run(
+      id,
+      cleanName,
+      scope,
+      color,
+      sortOrder
+    );
+    const created = db
+      .prepare('SELECT id, name, vertical_scope, color_hex, sort_order FROM categories WHERE id = ?')
+      .get(id) as { id: string; name: string; vertical_scope: string; color_hex: string; sort_order: number };
+    enqueueOutbox(db, 'CATEGORY', id, 'INSERT', {
+      id: created.id,
+      name: created.name,
+      vertical_scope: created.vertical_scope,
+      color_hex: created.color_hex,
+      sort_order: created.sort_order,
+    });
+  })();
+
+  return db.prepare('SELECT id, name, vertical_scope, color_hex FROM categories WHERE id = ?').get(id) as Category;
+}
+
+export function deleteCategory(id: string, managerPin: string): void {
+  const db = getDb();
+  requirePermissionPin(managerPin, 'catalog.manage', 'remove categories');
+  db.transaction(() => {
+    const exists = db.prepare('SELECT 1 FROM categories WHERE id = ?').get(id);
+    if (!exists) throw new Error('Category not found.');
+    const inUse = db.prepare('SELECT 1 FROM catalog_items WHERE category_id = ?').get(id);
+    if (inUse) throw new Error('Category is used by catalog items.');
+    db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+  })();
+}
+
 export function listCatalog(verticalFilter?: VerticalPreset | 'ALL'): CatalogItem[] {
   const db = getDb();
   const sql =

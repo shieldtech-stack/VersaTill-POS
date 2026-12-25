@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { uuidv7 } from './database';
 
-export type OutboxAggregate = 'ORDER' | 'STOCK_MOVEMENT' | 'CUSTOMER' | 'CUSTOMER_LEDGER' | 'USER' | 'CATALOG_ITEM';
+export type OutboxAggregate = 'ORDER' | 'STOCK_MOVEMENT' | 'CUSTOMER' | 'CUSTOMER_LEDGER' | 'USER' | 'CATALOG_ITEM' | 'CATEGORY';
 
 export interface CustomerLedgerEventPayload {
   id: string;
