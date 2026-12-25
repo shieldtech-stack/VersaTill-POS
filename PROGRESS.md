@@ -298,3 +298,9 @@ Not started:
 - Added tests in `tests/restaurant.test.ts`: modifier ingredient deduction and void restore, partial return restore after the modifier changes, batched modifier ingredient void restore, and recipe snapshot reversal on void and return after the recipe changes.
 - Updated `tests/recovery.test.ts` and `tests/localServer.test.ts` for schema version 8.
 - Known limits: orders completed before version 8 have no ingredient snapshot, so void and return do not restore recipe or modifier ingredients for those orders. Server stock enforcement does not count recipe or modifier ingredient demand.
+
+## Recent changes (business profile PIN prompt fix)
+
+- Electron does not support `window.prompt`, so the Manager PIN prompts in Settings and the header preset switcher failed. They now use an in-app `PinDialog`.
+- `switchVerticalPreset` now also saves the capability list for the selected preset and raises `config_version`. Before, the top-bar preset switch changed the preset but left capabilities as `['RETAIL']`.
+- Added a test in `tests/capabilities.test.ts` for the preset switch capability update.

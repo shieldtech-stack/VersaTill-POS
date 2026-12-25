@@ -40,6 +40,72 @@ import type {
 } from '../shared/types';
 
 /* -------------------------------------------------------------------------- */
+/*                               PIN Dialog                                   */
+/* -------------------------------------------------------------------------- */
+
+// Electron does not support window.prompt, so ask for a manager PIN in the app.
+export function PinDialog({
+  message,
+  onCancel,
+  onConfirm,
+}: {
+  message: string;
+  onCancel: () => void;
+  onConfirm: (pin: string) => void;
+}) {
+  const [pin, setPin] = useState('');
+  return (
+    <div className="modal-overlay" onClick={onCancel}>
+      <div className="modal-card" style={{ width: 360, maxWidth: '95vw' }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2 style={{ margin: 0, fontSize: 16 }}>Manager PIN</h2>
+        </div>
+        <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+          {message}
+        </p>
+        <input
+          className="input"
+          type="password"
+          inputMode="numeric"
+          autoFocus
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && pin) onConfirm(pin);
+            if (e.key === 'Escape') onCancel();
+          }}
+        />
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <button className="btn active" disabled={!pin} onClick={() => onConfirm(pin)}>
+            Confirm
+          </button>
+          <button className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Ask for a manager PIN and show the dialog. Cancel gives null.
+export function useManagerPin() {
+  const [ask, setAsk] = useState<{ message: string; resolve: (pin: string | null) => void } | null>(null);
+  function askManagerPin(message: string): Promise<string | null> {
+    return new Promise((resolve) => setAsk({ message, resolve }));
+  }
+  const finish = (pin: string | null) => {
+    if (!ask) return;
+    ask.resolve(pin);
+    setAsk(null);
+  };
+  const pinDialog = ask ? (
+    <PinDialog message={ask.message} onCancel={() => finish(null)} onConfirm={finish} />
+  ) : null;
+  return { askManagerPin, pinDialog };
+}
+
+/* -------------------------------------------------------------------------- */
 /*                               Receipt Modal                                */
 /* -------------------------------------------------------------------------- */
 
@@ -2239,6 +2305,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [bizHeader, setBizHeader] = useState('');
   const [bizFooter, setBizFooter] = useState('');
   const [bizCaps, setBizCaps] = useState<BusinessCapability[]>([]);
+  const { askManagerPin, pinDialog } = useManagerPin();
   const [localCfg, setLocalCfg] = useState<LocalServerConfig | null>(null);
   const [localStatus, setLocalStatus] = useState<LocalServerStatus | null>(null);
   const [localClient, setLocalClient] = useState<LocalClientConfig | null>(null);
@@ -2349,7 +2416,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     if (!localCfg) return;
     setMessage('');
     setError('');
-    const managerPin = window.prompt('Manager PIN required to change business server settings');
+    const managerPin = await askManagerPin('Manager PIN required to change business server settings');
     if (!managerPin) return;
     try {
       const saved = await window.posApi.setLocalServerConfig(localCfg, managerPin);
@@ -2370,7 +2437,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   async function regeneratePairingCode() {
     setMessage('');
     setError('');
-    const managerPin = window.prompt('Manager PIN required to change the pairing code');
+    const managerPin = await askManagerPin('Manager PIN required to change the pairing code');
     if (!managerPin) return;
     try {
       setLocalStatus(await window.posApi.regenerateLocalServerPairingCode(managerPin));
@@ -2383,7 +2450,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   async function revokeTerminal(terminalId: string, name: string) {
     setMessage('');
     setError('');
-    const managerPin = window.prompt(`Manager PIN required to revoke ${name}`);
+    const managerPin = await askManagerPin(`Manager PIN required to revoke ${name}`);
     if (!managerPin) return;
     try {
       setLocalTerminals(await window.posApi.revokeBusinessTerminal(terminalId, managerPin));
@@ -2412,7 +2479,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   async function restoreBackup(backupPath: string, filename: string) {
     setMessage('');
     setError('');
-    const managerPin = window.prompt(`Manager PIN required to restore ${filename}`);
+    const managerPin = await askManagerPin(`Manager PIN required to restore ${filename}`);
     if (!managerPin) return;
     const confirmed = window.confirm(
       `Restore ${filename}? This replaces the current business data. A safety backup of the current data is made first.`
@@ -2505,7 +2572,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   async function saveTax() {
     setMessage('');
     setError('');
-    const managerPin = window.prompt('Manager PIN required to change tax settings');
+    const managerPin = await askManagerPin('Manager PIN required to change tax settings');
     if (!managerPin) return;
     try {
       await usePosStore.getState().setVatConfig(vatRegistered, defaultTaxMode, defaultVatRateBps, managerPin);
@@ -2518,7 +2585,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   async function saveBusinessProfile() {
     setMessage('');
     setError('');
-    const managerPin = window.prompt('Manager PIN required to change the business profile');
+    const managerPin = await askManagerPin('Manager PIN required to change the business profile');
     if (!managerPin) return;
     try {
       const saved = await window.posApi.updateBusinessProfile(
@@ -2785,7 +2852,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                       setError('');
                       setMessage('');
                       try {
-                        const pin = window.prompt('Manager PIN') || '';
+                        const pin = (await askManagerPin('Manager PIN required to change PayHero settings')) || '';
                         const saved = await window.posApi.savePayHeroConfig(
                           {
                             username: phUsername,
@@ -3170,6 +3237,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           </>
         )}
       </div>
+      {pinDialog}
     </div>
   );
 }

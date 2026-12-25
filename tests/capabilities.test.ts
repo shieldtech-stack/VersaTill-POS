@@ -86,6 +86,16 @@ test('updateBusinessCapabilities recomputes feature flags and preset', () => {
   teardown(dir, db);
 });
 
+test('switchVerticalPreset updates capabilities and feature flags', () => {
+  const { repo, dir, db } = setupDb();
+  const updated = repo.switchVerticalPreset('RESTAURANT', undefined, '1234');
+  assert.equal(updated.vertical_preset, 'RESTAURANT');
+  assert.deepEqual(updated.capabilities, ['RESTAURANT']);
+  assert.equal(updated.feature_flags.enableKitchenTicket, true);
+  assert.equal(updated.feature_flags.enableTableTags, true);
+  teardown(dir, db);
+});
+
 test('updateBusinessCapabilities requires manager PIN', () => {
   const { repo, dir, db } = setupDb();
   assert.throws(() => repo.updateBusinessCapabilities(['RETAIL', 'SERVICES'], '1111'), /Manager PIN required/);

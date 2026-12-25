@@ -5,7 +5,7 @@ import { isCapabilityEnabled, isStockDeductedItemType } from '../shared/rules';
 import type { CheckoutRequest, CatalogItem, OrderDetail, SyncStatus, VerticalPreset } from '../shared/types';
 import FullScreenButton from './FullScreenButton';
 import PayModal from './PayModal';
-import { CashModal, CatalogModal, CustomersModal, HeldOrdersModal, LineModifiersModal, ModifiersRecipesModal, OrdersModal, ReceiptModal, SettingsModal, ShiftModal, StockModal, StocktakeModal, SuppliersModal } from './Modals';
+import { CashModal, CatalogModal, CustomersModal, HeldOrdersModal, LineModifiersModal, ModifiersRecipesModal, OrdersModal, ReceiptModal, SettingsModal, ShiftModal, StockModal, StocktakeModal, SuppliersModal, useManagerPin } from './Modals';
 
 type ModalKind = 'pay' | 'held' | 'orders' | 'stock' | 'stocktake' | 'cash' | 'catalog-items' | 'customers' | 'suppliers' | 'shift' | 'signout' | 'settings' | 'receipt' | 'menu' | null;
 
@@ -93,6 +93,7 @@ export default function PosWorkspace() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [modifierLineId, setModifierLineId] = useState<string | null>(null);
+  const { askManagerPin, pinDialog } = useManagerPin();
   const searchRef = useRef<HTMLInputElement>(null);
 
   const flags = profile?.feature_flags;
@@ -288,7 +289,7 @@ export default function PosWorkspace() {
   async function handlePresetChange(preset: VerticalPreset) {
     setError('');
     setInfo('');
-    const managerPin = window.prompt('Manager PIN required to change business preset');
+    const managerPin = await askManagerPin('Manager PIN required to change business preset');
     if (!managerPin) return;
     try {
       await switchVertical(preset, managerPin);
@@ -744,6 +745,7 @@ export default function PosWorkspace() {
           />
         );
       })()}
+      {pinDialog}
     </div>
   );
 }

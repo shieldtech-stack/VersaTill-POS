@@ -112,7 +112,7 @@ export function getOutletProfile(): OutletProfile {
       return [row.vertical_preset];
     })(),
     config_version: Number.isInteger(row.config_version) && row.config_version > 0 ? row.config_version : 1,
-        feature_flags: (() => {
+    feature_flags: (() => {
       const f = JSON.parse(row.feature_flags_json) as Record<string, unknown>;
       if (typeof f.vatRegistered !== 'boolean') f.vatRegistered = true;
       if (typeof f.defaultVatRateBps !== 'number') f.defaultVatRateBps = 1600;
@@ -134,12 +134,20 @@ export function switchVerticalPreset(preset: VerticalPreset, businessName?: stri
     defaultVatRateBps: current.feature_flags.defaultVatRateBps,
   };
   const nextName = businessName?.trim() || PRESET_BUSINESS_NAMES[preset];
+  const config = normalizeBusinessConfig({ version: current.config_version + 1, capabilities: [preset] });
 
   db.transaction(() => {
     db.prepare(`
       UPDATE outlet_profile
-      SET vertical_preset = ?, business_name = ?, feature_flags_json = ?, updated_at = ?
-    `).run(preset, nextName, JSON.stringify(flags), now);
+      SET vertical_preset = ?, capabilities_json = ?, config_version = ?, business_name = ?, feature_flags_json = ?, updated_at = ?
+    `).run(
+      preset,
+      JSON.stringify(config.capabilities),
+      config.version,
+      nextName,
+      JSON.stringify(flags),
+      now
+    );
   })();
 
   return getOutletProfile();
