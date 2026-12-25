@@ -1480,6 +1480,18 @@ function handlePortalUsers(req, res, urlObj, method) {
         const updated = Object.assign({ id }, next);
         db.prepare('UPDATE users SET payload_json = ? WHERE id = ?').run(JSON.stringify(updated), id);
         emitPullChange('USER', id, portalUserPayload(updated, pinHash));
+        // Revoke any active portal sessions for this user when disabled or role changed.
+        if (!next.is_active || next.role !== row.role) {
+          for (const [t, s] of portalSessions.entries()) {
+            if (s.userId === id) portalSessions.delete(t);
+          }
+        }
+        // Also revoke sessions when PIN is reset, so the old PIN's sessions end.
+        if (pinHash) {
+          for (const [t, s] of portalSessions.entries()) {
+            if (s.userId === id) portalSessions.delete(t);
+          }
+        }
         sendJson(res, 200, updated);
       } catch (e) {
         sendJson(res, 400, { error: e.message });
