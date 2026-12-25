@@ -34,6 +34,9 @@ import type {
   SyncStatus,
   VerticalPreset,
   ZReportSummary,
+  ModifierGroup,
+  Modifier,
+  RecipeBom,
 } from '../shared/types';
 
 /* -------------------------------------------------------------------------- */
@@ -128,7 +131,13 @@ export function ReceiptModal({
 export function HeldOrdersModal({ onClose }: { onClose: () => void }) {
   const heldOrders = usePosStore((s) => s.heldOrders);
   const loadHeldOrder = usePosStore((s) => s.loadHeldOrder);
+  const refreshCatalogAndHeld = usePosStore((s) => s.refreshCatalogAndHeld);
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [transferOrderId, setTransferOrderId] = useState<string | null>(null);
+  const [transferTable, setTransferTable] = useState('');
+  const [transferPin, setTransferPin] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function resume(id: string) {
     try {
@@ -136,6 +145,33 @@ export function HeldOrdersModal({ onClose }: { onClose: () => void }) {
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleTransfer() {
+    if (!transferOrderId) return;
+    setError('');
+    setMessage('');
+    if (!transferPin.trim()) {
+      setError('Enter the manager PIN to move a table.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await window.posApi.transferTableTag(
+        transferOrderId,
+        transferTable.trim() || null,
+        transferPin.trim()
+      );
+      await refreshCatalogAndHeld();
+      setMessage(`Order ${updated.order.order_number} moved to ${updated.order.table_tag ?? 'no table'}.`);
+      setTransferOrderId(null);
+      setTransferTable('');
+      setTransferPin('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -149,6 +185,7 @@ export function HeldOrdersModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         {error && <div className="error-text">{error}</div>}
+        {message && <div style={{ color: '#4ade80', fontSize: 13, marginBottom: 8 }}>{message}</div>}
         {heldOrders.length === 0 ? (
           <div className="muted" style={{ padding: 12 }}>No held orders.</div>
         ) : (
@@ -169,15 +206,53 @@ export function HeldOrdersModal({ onClose }: { onClose: () => void }) {
                   <td>{o.table_tag ?? '—'}</td>
                   <td>{o.customer_name ?? '—'}</td>
                   <td>{formatKes(o.grand_total_minor)}</td>
-                  <td>
+                  <td style={{ display: 'flex', gap: 6 }}>
                     <button className="btn small active" onClick={() => resume(o.id)}>
                       Recall
+                    </button>
+                    <button
+                      className="btn small"
+                      onClick={() => {
+                        setTransferOrderId(o.id);
+                        setTransferTable(o.table_tag ?? '');
+                        setTransferPin('');
+                        setError('');
+                        setMessage('');
+                      }}
+                    >
+                      Move table
                     </button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        )}
+        {transferOrderId && (
+          <div className="card" style={{ marginTop: 12 }}>
+            <div className="field-label">Move order to another table</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input small-input"
+                placeholder="New table (e.g. T4)"
+                value={transferTable}
+                onChange={(e) => setTransferTable(e.target.value)}
+              />
+              <input
+                className="input small-input"
+                type="password"
+                placeholder="Manager PIN"
+                value={transferPin}
+                onChange={(e) => setTransferPin(e.target.value)}
+              />
+              <button className="btn small active" onClick={handleTransfer} disabled={busy}>
+                Move
+              </button>
+              <button className="btn small" onClick={() => setTransferOrderId(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>
@@ -201,6 +276,10 @@ export function OrdersModal({ onClose }: { onClose: () => void }) {
   const [returnPin, setReturnPin] = useState('');
   const [returnRefundMethod, setReturnRefundMethod] = useState<'CASH' | 'MPESA' | 'CARD' | 'CREDIT' | 'STORE_CREDIT' | 'ACCOUNT_CREDIT'>('CASH');
   const [returnNote, setReturnNote] = useState('');
+  const [splitSelection, setSplitSelection] = useState<Record<string, boolean>>({});
+  const [splitTable, setSplitTable] = useState('');
+  const [splitNote, setSplitNote] = useState('');
+  const [splitBusy, setSplitBusy] = useState(false);
   const activeShift = usePosStore((s) => s.activeShift);
   const activeUser = usePosStore((s) => s.activeUser);
   const refreshCatalogAndHeld = usePosStore((s) => s.refreshCatalogAndHeld);
@@ -226,6 +305,9 @@ export function OrdersModal({ onClose }: { onClose: () => void }) {
     setReturnReason('');
     setReturnPin('');
     setReturnNote('');
+    setSplitSelection({});
+    setSplitTable('');
+    setSplitNote('');
   }
 
   async function handleVoid() {
@@ -280,6 +362,41 @@ export function OrdersModal({ onClose }: { onClose: () => void }) {
     if (!detail) return;
     const res = await window.posApi.printReceipt(detail.order.id, true);
     setPrintNote(res.ok ? 'Reprint sent to printer.' : `Print failed: ${res.error ?? 'unknown error'}`);
+  }
+
+  async function handleSplit() {
+    if (!detail || !activeUser) return;
+    setError('');
+    setSplitNote('');
+    const itemIds = detail.items.filter((i) => splitSelection[i.id]).map((i) => i.id);
+    if (itemIds.length === 0) {
+      setError('Tick at least one item to split.');
+      return;
+    }
+    if (itemIds.length >= detail.items.length) {
+      setError('Leave at least one item on the original order.');
+      return;
+    }
+    setSplitBusy(true);
+    try {
+      const newOrder = await window.posApi.splitOrder(
+        detail.order.id,
+        itemIds,
+        splitTable.trim() || null,
+        activeUser.id
+      );
+      setSplitNote(`Split into order ${newOrder.order.order_number} (${formatKes(newOrder.order.grand_total_minor)}).`);
+      setSplitSelection({});
+      setSplitTable('');
+      await refreshCatalogAndHeld();
+      await load();
+      const updated = await window.posApi.getOrderDetail(detail.order.id);
+      setDetail(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSplitBusy(false);
+    }
   }
 
   return (
@@ -344,9 +461,24 @@ export function OrdersModal({ onClose }: { onClose: () => void }) {
               </div>
               {detail.items.map((item) => (
                 <div key={item.id} className="receipt-line">
-                  <span>
-                    {item.quantity} x {item.item_name}
-                    {item.batch_number ? ` [${item.batch_number}]` : ''}
+                  <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {(detail.order.status === 'HELD' || detail.order.status === 'OPEN') && (
+                      <input
+                        type="checkbox"
+                        checked={!!splitSelection[item.id]}
+                        title="Select for split"
+                        onChange={(e) => setSplitSelection((s) => ({ ...s, [item.id]: e.target.checked }))}
+                      />
+                    )}
+                    <span>
+                      {item.quantity} x {item.item_name}
+                      {item.batch_number ? ` [${item.batch_number}]` : ''}
+                      {(item.modifiers ?? []).length > 0 && (
+                        <span className="muted">
+                          {' '}• {(item.modifiers ?? []).map((m) => `+ ${m.modifier_name}`).join(', ')}
+                        </span>
+                      )}
+                    </span>
                   </span>
                   <span>{formatKes(item.line_total_minor)}</span>
                 </div>
@@ -442,6 +574,24 @@ export function OrdersModal({ onClose }: { onClose: () => void }) {
                     Process Return
                   </button>
                   {returnNote && <div style={{ color: '#4ade80', fontSize: 12, marginTop: 6 }}>{returnNote}</div>}
+                </div>
+              )}
+              {(detail.order.status === 'HELD' || detail.order.status === 'OPEN') && (
+                <div style={{ marginTop: 12, borderTop: '1px solid #334155', paddingTop: 10 }}>
+                  <div className="field-label">Split bill</div>
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>
+                    Tick the items to move to a new order.
+                  </div>
+                  <input
+                    className="input"
+                    placeholder="New table tag (optional)"
+                    value={splitTable}
+                    onChange={(e) => setSplitTable(e.target.value)}
+                  />
+                  <button className="btn active" style={{ marginTop: 8 }} onClick={handleSplit} disabled={splitBusy}>
+                    Split selected items
+                  </button>
+                  {splitNote && <div style={{ color: '#4ade80', fontSize: 12, marginTop: 6 }}>{splitNote}</div>}
                 </div>
               )}
               {error && <div className="error-text">{error}</div>}
@@ -3393,6 +3543,605 @@ export function CashModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          Line Modifiers Modal                              */
+/* -------------------------------------------------------------------------- */
+
+type SelectedModifier = {
+  modifier_id: string | null;
+  modifier_name: string;
+  price_delta_minor: number;
+};
+
+export function LineModifiersModal({
+  itemId,
+  itemName,
+  selected,
+  onSave,
+  onClose,
+}: {
+  itemId: string;
+  itemName: string;
+  selected: SelectedModifier[];
+  onSave: (modifiers: SelectedModifier[]) => void;
+  onClose: () => void;
+}) {
+  const [groups, setGroups] = useState<Array<{ group: ModifierGroup; modifiers: Modifier[] }>>([]);
+  const [chosen, setChosen] = useState<string[]>(selected.map((m) => m.modifier_id ?? '').filter(Boolean));
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const list = await window.posApi.listItemModifierGroups(itemId);
+        const withModifiers = await Promise.all(
+          list.map(async (group) => ({
+            group,
+            modifiers: (await window.posApi.listModifiers(group.id)).filter((m) => m.is_active === 1),
+          }))
+        );
+        if (active) setGroups(withModifiers);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [itemId]);
+
+  function toggle(group: ModifierGroup, modifier: Modifier) {
+    setError('');
+    if (chosen.includes(modifier.id)) {
+      setChosen(chosen.filter((id) => id !== modifier.id));
+      return;
+    }
+    const entry = groups.find((g) => g.group.id === group.id);
+    const count = entry ? entry.modifiers.filter((m) => chosen.includes(m.id)).length : 0;
+    if (count >= group.max_select) {
+      setError(`Choose up to ${group.max_select} for ${group.name}.`);
+      return;
+    }
+    setChosen([...chosen, modifier.id]);
+  }
+
+  function handleSave() {
+    for (const { group, modifiers } of groups) {
+      const count = modifiers.filter((m) => chosen.includes(m.id)).length;
+      if (count < group.min_select) {
+        setError(`Choose at least ${group.min_select} for ${group.name}.`);
+        return;
+      }
+    }
+    const picked: SelectedModifier[] = groups.flatMap(({ modifiers }) =>
+      modifiers
+        .filter((m) => chosen.includes(m.id))
+        .map((m) => ({ modifier_id: m.id, modifier_name: m.name, price_delta_minor: m.price_delta_minor }))
+    );
+    // Keep modifiers loaded from a held order that have no catalog id.
+    onSave([...selected.filter((m) => !m.modifier_id), ...picked]);
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-card" style={{ width: 520, maxWidth: '95vw', maxHeight: '90vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2 style={{ margin: 0 }}>Modifiers — {itemName}</h2>
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        {loading && <div className="muted">Loading...</div>}
+        {!loading && groups.length === 0 && (
+          <div className="muted">No modifier groups are linked to this item.</div>
+        )}
+        {groups.map(({ group, modifiers }) => (
+          <div key={group.id} style={{ marginBottom: 12 }}>
+            <div className="field-label">
+              {group.name}{' '}
+              <span className="muted" style={{ fontWeight: 400 }}>
+                (min {group.min_select}, max {group.max_select})
+              </span>
+            </div>
+            {modifiers.length === 0 && <div className="muted">No modifiers.</div>}
+            {modifiers.map((m) => (
+              <label key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '4px 0' }}>
+                <input type="checkbox" checked={chosen.includes(m.id)} onChange={() => toggle(group, m)} />
+                <span>{m.name}</span>
+                {m.price_delta_minor !== 0 && (
+                  <span className="muted">
+                    {m.price_delta_minor > 0 ? '+' : '-'}
+                    {formatKes(Math.abs(m.price_delta_minor))}
+                  </span>
+                )}
+              </label>
+            ))}
+          </div>
+        ))}
+        {error && <div className="error-text">{error}</div>}
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn active" onClick={handleSave} disabled={loading}>
+            Save Modifiers
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*                       Modifiers and Recipes Modal                          */
+/* -------------------------------------------------------------------------- */
+
+export function ModifiersRecipesModal({ onClose }: { onClose: () => void }) {
+  const [tab, setTab] = useState<'modifiers' | 'recipes'>('modifiers');
+  const [managerPin, setManagerPin] = useState('');
+  const [items, setItems] = useState<CatalogItem[]>([]);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // Modifier groups and modifiers
+  const [groups, setGroups] = useState<ModifierGroup[]>([]);
+  const [selectedGroupId, setSelectedGroupId] = useState('');
+  const [modifiers, setModifiers] = useState<Modifier[]>([]);
+  const [groupName, setGroupName] = useState('');
+  const [minSelect, setMinSelect] = useState('0');
+  const [maxSelect, setMaxSelect] = useState('1');
+  const [editingModifierId, setEditingModifierId] = useState<string | null>(null);
+  const [modName, setModName] = useState('');
+  const [modPrice, setModPrice] = useState('0');
+
+  // Item links
+  const [linkItemId, setLinkItemId] = useState('');
+  const [linkedGroupIds, setLinkedGroupIds] = useState<string[]>([]);
+
+  // Recipes
+  const [recipeParentId, setRecipeParentId] = useState('');
+  const [recipes, setRecipes] = useState<RecipeBom[]>([]);
+  const [ingredientId, setIngredientId] = useState('');
+  const [recipeQty, setRecipeQty] = useState('1');
+
+  function fail(err: unknown) {
+    setError(err instanceof Error ? err.message : String(err));
+  }
+
+  async function loadGroups() {
+    const list = await window.posApi.listModifierGroups();
+    setGroups(list);
+    setSelectedGroupId((prev) => (list.some((g) => g.id === prev) ? prev : (list[0]?.id ?? '')));
+  }
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [allItems] = await Promise.all([window.posApi.listCatalog('ALL'), loadGroups()]);
+        setItems(allItems);
+      } catch (err) {
+        fail(err);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const group = groups.find((g) => g.id === selectedGroupId);
+    if (!group) {
+      setModifiers([]);
+      setGroupName('');
+      return;
+    }
+    setGroupName(group.name);
+    setMinSelect(String(group.min_select));
+    setMaxSelect(String(group.max_select));
+    setEditingModifierId(null);
+    void window.posApi.listModifiers(group.id).then(setModifiers).catch(fail);
+  }, [selectedGroupId, groups]);
+
+  useEffect(() => {
+    if (!linkItemId) {
+      setLinkedGroupIds([]);
+      return;
+    }
+    void window.posApi
+      .listItemModifierGroups(linkItemId)
+      .then((list) => setLinkedGroupIds(list.map((g) => g.id)))
+      .catch(fail);
+  }, [linkItemId]);
+
+  useEffect(() => {
+    if (!recipeParentId) {
+      setRecipes([]);
+      return;
+    }
+    void window.posApi.listRecipes(recipeParentId).then(setRecipes).catch(fail);
+  }, [recipeParentId]);
+
+  async function run(action: (pinValue: string) => Promise<void>) {
+    setError('');
+    setMessage('');
+    if (!managerPin.trim()) {
+      setError('Enter the manager PIN to make changes.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await action(managerPin.trim());
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createGroup() {
+    await run(async (pinValue) => {
+      const group = await window.posApi.createModifierGroup({ name: 'New group', min_select: 0, max_select: 1 }, pinValue);
+      await loadGroups();
+      setSelectedGroupId(group.id);
+      setMessage(`Created group "${group.name}".`);
+    });
+  }
+
+  async function saveGroup() {
+    if (!selectedGroupId) return;
+    await run(async (pinValue) => {
+      const updated = await window.posApi.updateModifierGroup(
+        selectedGroupId,
+        { name: groupName.trim(), min_select: Number(minSelect) || 0, max_select: Number(maxSelect) || 0 },
+        pinValue
+      );
+      await loadGroups();
+      setMessage(`Saved group "${updated.name}".`);
+    });
+  }
+
+  async function deleteGroup() {
+    if (!selectedGroupId) return;
+    if (!window.confirm('Delete this modifier group and its modifiers? Old order lines keep their modifier names.')) return;
+    await run(async (pinValue) => {
+      await window.posApi.deleteModifierGroup(selectedGroupId, pinValue);
+      setSelectedGroupId('');
+      await loadGroups();
+      setMessage('Modifier group deleted.');
+    });
+  }
+
+  async function saveModifier() {
+    if (!selectedGroupId) return;
+    const wasEditing = editingModifierId !== null;
+    await run(async (pinValue) => {
+      const delta = Math.round((Number(modPrice) || 0) * 100);
+      if (editingModifierId) {
+        await window.posApi.updateModifier(editingModifierId, { name: modName.trim(), price_delta_minor: delta }, pinValue);
+      } else {
+        await window.posApi.createModifier(
+          { modifier_group_id: selectedGroupId, name: modName.trim(), price_delta_minor: delta },
+          pinValue
+        );
+      }
+      setEditingModifierId(null);
+      setModName('');
+      setModPrice('0');
+      setModifiers(await window.posApi.listModifiers(selectedGroupId));
+      setMessage(wasEditing ? 'Modifier updated.' : 'Modifier added.');
+    });
+  }
+
+  async function removeModifier(id: string) {
+    await run(async (pinValue) => {
+      await window.posApi.deleteModifier(id, pinValue);
+      if (selectedGroupId) setModifiers(await window.posApi.listModifiers(selectedGroupId));
+      setMessage('Modifier deleted.');
+    });
+  }
+
+  async function saveLinks() {
+    if (!linkItemId) return;
+    await run(async (pinValue) => {
+      await window.posApi.setItemModifierGroups(linkItemId, linkedGroupIds, pinValue);
+      setMessage('Item modifier groups saved.');
+    });
+  }
+
+  function addRecipe() {
+    if (!recipeParentId || !ingredientId) {
+      setError('Select a parent item and an ingredient.');
+      return;
+    }
+    void run(async (pinValue) => {
+      await window.posApi.createRecipe(
+        { parent_item_id: recipeParentId, ingredient_item_id: ingredientId, quantity_required: Number(recipeQty) },
+        pinValue
+      );
+      setRecipes(await window.posApi.listRecipes(recipeParentId));
+      setMessage('Recipe ingredient added.');
+    });
+  }
+
+  function removeRecipe(id: string) {
+    void run(async (pinValue) => {
+      await window.posApi.deleteRecipe(id, pinValue);
+      if (recipeParentId) setRecipes(await window.posApi.listRecipes(recipeParentId));
+      setMessage('Recipe ingredient removed.');
+    });
+  }
+
+  const selectedGroup = groups.find((g) => g.id === selectedGroupId) ?? null;
+  const ingredientOptions = items.filter((i) => i.id !== recipeParentId);
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div
+        className="modal-card"
+        style={{ width: 920, maxWidth: '96vw', maxHeight: '92vh', overflow: 'auto' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-head">
+          <h2 style={{ margin: 0 }}>Modifiers & Recipes</h2>
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+          <button className={`btn small ${tab === 'modifiers' ? 'active' : ''}`} onClick={() => setTab('modifiers')}>
+            Modifiers
+          </button>
+          <button className={`btn small ${tab === 'recipes' ? 'active' : ''}`} onClick={() => setTab('recipes')}>
+            Recipes
+          </button>
+          <input
+            className="input small-input"
+            style={{ marginLeft: 'auto', width: 200 }}
+            type="password"
+            placeholder="Manager PIN for changes"
+            value={managerPin}
+            onChange={(e) => setManagerPin(e.target.value)}
+          />
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        {message && <div style={{ color: '#4ade80', fontSize: 13, marginBottom: 8 }}>{message}</div>}
+
+        {tab === 'modifiers' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: 18 }}>
+            <div>
+              <div className="field-label">Modifier groups</div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                {groups.map((g) => (
+                  <button
+                    key={g.id}
+                    className={`chip ${selectedGroupId === g.id ? 'chip-active' : ''}`}
+                    onClick={() => setSelectedGroupId(g.id)}
+                  >
+                    {g.name}
+                  </button>
+                ))}
+                <button className="btn small" onClick={createGroup} disabled={busy}>
+                  + New group
+                </button>
+              </div>
+              {selectedGroup ? (
+                <>
+                  <label className="field-label">Group name</label>
+                  <input className="input" value={groupName} onChange={(e) => setGroupName(e.target.value)} />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <div style={{ flex: 1 }}>
+                      <label className="field-label">Min select</label>
+                      <input className="input" inputMode="numeric" value={minSelect} onChange={(e) => setMinSelect(e.target.value)} />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label className="field-label">Max select</label>
+                      <input className="input" inputMode="numeric" value={maxSelect} onChange={(e) => setMaxSelect(e.target.value)} />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <button className="btn small active" onClick={saveGroup} disabled={busy}>
+                      Save group
+                    </button>
+                    <button className="btn small danger" onClick={deleteGroup} disabled={busy}>
+                      Delete group
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="muted">No modifier groups yet. Create one to start.</div>
+              )}
+
+              <div className="field-label" style={{ marginTop: 16 }}>
+                Link groups to an item
+              </div>
+              <select className="input" value={linkItemId} onChange={(e) => setLinkItemId(e.target.value)}>
+                <option value="">Select item...</option>
+                {items.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name}
+                  </option>
+                ))}
+              </select>
+              {linkItemId && (
+                <>
+                  <div style={{ display: 'grid', gap: 4, marginTop: 8 }}>
+                    {groups.map((g) => (
+                      <label key={g.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={linkedGroupIds.includes(g.id)}
+                          onChange={(e) =>
+                            setLinkedGroupIds((prev) =>
+                              e.target.checked ? [...prev, g.id] : prev.filter((id) => id !== g.id)
+                            )
+                          }
+                        />
+                        {g.name}
+                      </label>
+                    ))}
+                    {groups.length === 0 && <div className="muted">Create a group first.</div>}
+                  </div>
+                  <button className="btn small active" style={{ marginTop: 8 }} onClick={saveLinks} disabled={busy}>
+                    Save item groups
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div>
+              <div className="field-label">
+                {selectedGroup ? `Modifiers in "${selectedGroup.name}"` : 'Modifiers'}
+              </div>
+              {!selectedGroup && <div className="muted">Select a group.</div>}
+              {selectedGroup && (
+                <>
+                  <div style={{ maxHeight: 240, overflow: 'auto', marginBottom: 8 }}>
+                    {modifiers.length === 0 && <div className="muted">No modifiers in this group.</div>}
+                    {modifiers.map((m) => (
+                      <div key={m.id} className="receipt-line" style={{ fontSize: 13 }}>
+                        <span>
+                          {m.name}
+                          {m.price_delta_minor !== 0 && (
+                            <span className="muted">
+                              {' '}
+                              ({m.price_delta_minor > 0 ? '+' : '-'}
+                              {formatKes(Math.abs(m.price_delta_minor))})
+                            </span>
+                          )}
+                        </span>
+                        <span style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            className="btn small"
+                            onClick={() => {
+                              setEditingModifierId(m.id);
+                              setModName(m.name);
+                              setModPrice(String(m.price_delta_minor / 100));
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button className="btn small danger" onClick={() => removeModifier(m.id)} disabled={busy}>
+                            ✕
+                          </button>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <label className="field-label">{editingModifierId ? 'Edit modifier' : 'Add modifier'}</label>
+                  <input
+                    className="input"
+                    placeholder="Name (e.g. Extra cheese)"
+                    value={modName}
+                    onChange={(e) => setModName(e.target.value)}
+                  />
+                  <label className="field-label" style={{ marginTop: 6 }}>
+                    Price change (KES)
+                  </label>
+                  <input
+                    className="input"
+                    inputMode="decimal"
+                    value={modPrice}
+                    onChange={(e) => setModPrice(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button className="btn small active" onClick={saveModifier} disabled={busy || !modName.trim()}>
+                      {editingModifierId ? 'Save modifier' : 'Add modifier'}
+                    </button>
+                    {editingModifierId && (
+                      <button
+                        className="btn small"
+                        onClick={() => {
+                          setEditingModifierId(null);
+                          setModName('');
+                          setModPrice('0');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'recipes' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 18 }}>
+            <div>
+              <div className="field-label">Menu item</div>
+              <select className="input" value={recipeParentId} onChange={(e) => setRecipeParentId(e.target.value)}>
+                <option value="">Select item...</option>
+                {items.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.name}
+                  </option>
+                ))}
+              </select>
+              <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                Recipe ingredients are deducted from stock when this item is sold.
+              </div>
+            </div>
+            <div>
+              <div className="field-label">Ingredients</div>
+              {!recipeParentId && <div className="muted">Select an item to see its recipe.</div>}
+              {recipeParentId && (
+                <>
+                  <div style={{ maxHeight: 260, overflow: 'auto', marginBottom: 8 }}>
+                    {recipes.length === 0 && <div className="muted">No recipe ingredients yet.</div>}
+                    {recipes.map((r) => (
+                      <div key={r.id} className="receipt-line" style={{ fontSize: 13 }}>
+                        <span>
+                          {items.find((i) => i.id === r.ingredient_item_id)?.name ?? r.ingredient_item_id} ×{' '}
+                          {r.quantity_required}
+                        </span>
+                        <button className="btn small danger" onClick={() => removeRecipe(r.id)} disabled={busy}>
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <label className="field-label">Add ingredient</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <select
+                      className="input"
+                      style={{ flex: 1 }}
+                      value={ingredientId}
+                      onChange={(e) => setIngredientId(e.target.value)}
+                    >
+                      <option value="">Select ingredient...</option>
+                      {ingredientOptions.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className="input"
+                      style={{ width: 90 }}
+                      inputMode="decimal"
+                      placeholder="Qty"
+                      value={recipeQty}
+                      onChange={(e) => setRecipeQty(e.target.value)}
+                    />
+                    <button className="btn small active" onClick={addRecipe} disabled={busy || !ingredientId}>
+                      Add
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

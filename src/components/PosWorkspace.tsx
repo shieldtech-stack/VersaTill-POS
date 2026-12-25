@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePosStore } from '../store/posStore';
 import { formatKes } from '../shared/pricing';
-import { isStockDeductedItemType } from '../shared/rules';
+import { isCapabilityEnabled, isStockDeductedItemType } from '../shared/rules';
 import type { CheckoutRequest, CatalogItem, OrderDetail, SyncStatus, VerticalPreset } from '../shared/types';
 import FullScreenButton from './FullScreenButton';
 import PayModal from './PayModal';
-import { CashModal, CatalogModal, CustomersModal, HeldOrdersModal, OrdersModal, ReceiptModal, SettingsModal, ShiftModal, StockModal, StocktakeModal, SuppliersModal } from './Modals';
+import { CashModal, CatalogModal, CustomersModal, HeldOrdersModal, LineModifiersModal, ModifiersRecipesModal, OrdersModal, ReceiptModal, SettingsModal, ShiftModal, StockModal, StocktakeModal, SuppliersModal } from './Modals';
 
-type ModalKind = 'pay' | 'held' | 'orders' | 'stock' | 'stocktake' | 'cash' | 'catalog-items' | 'customers' | 'suppliers' | 'shift' | 'signout' | 'settings' | 'receipt' | null;
+type ModalKind = 'pay' | 'held' | 'orders' | 'stock' | 'stocktake' | 'cash' | 'catalog-items' | 'customers' | 'suppliers' | 'shift' | 'signout' | 'settings' | 'receipt' | 'menu' | null;
 
 const VERTICALS: VerticalPreset[] = ['RETAIL', 'RESTAURANT', 'PHARMACY', 'SALON'];
 
@@ -74,6 +74,7 @@ export default function PosWorkspace() {
     assignLineStaff,
     updateLineNotes,
     updateLineSerials,
+    updateLineModifiers,
     removeCartLine,
     setCartMeta,
     clearCart,
@@ -91,9 +92,11 @@ export default function PosWorkspace() {
   const [busy, setBusy] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [displayOpen, setDisplayOpen] = useState(false);
+  const [modifierLineId, setModifierLineId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const flags = profile?.feature_flags;
+  const isRestaurant = isCapabilityEnabled(profile, 'RESTAURANT');
   const totals = store.getCartTotals();
 
   const pendingKitchenCount = cart.filter((l) => l.kitchenStatus === 'PENDING').length;
@@ -183,15 +186,18 @@ export default function PosWorkspace() {
     window.posApi.updateCustomerDisplay({
       business_name: profile.business_name,
       branch_name: profile.branch_name,
-      lines: cart.map((line) => ({
-        name: line.item.name,
-        quantity: line.quantity,
-        unit_price_minor: line.item.selling_price_minor,
-        line_total_minor: Math.max(
-          0,
-          Math.round(line.item.selling_price_minor * line.quantity) - line.discountMinor
-        ),
-      })),
+      lines: cart.map((line) => {
+        const unitPrice = line.item.selling_price_minor + line.modifiers.reduce((s, m) => s + m.price_delta_minor, 0);
+        return {
+          name: line.item.name,
+          quantity: line.quantity,
+          unit_price_minor: unitPrice,
+          line_total_minor: Math.max(
+            0,
+            Math.round(unitPrice * line.quantity) - line.discountMinor
+          ),
+        };
+      }),
       subtotal_minor: subtotalMinor,
       discount_total_minor: discountTotalMinor,
       tax_total_minor: taxTotalMinor,
@@ -341,6 +347,11 @@ export default function PosWorkspace() {
           <button className="btn small" onClick={() => setModal('catalog-items')}>
             Catalog
           </button>
+          {isRestaurant && (
+            <button className="btn small" onClick={() => setModal('menu')}>
+              Modifiers & Recipes
+            </button>
+          )}
           <button className="btn small" onClick={() => setModal('customers')}>
             Customers
           </button>
@@ -523,9 +534,10 @@ export default function PosWorkspace() {
               </div>
             )}
             {cart.map((line) => {
+              const modifierDelta = line.modifiers.reduce((s, m) => s + m.price_delta_minor, 0);
               const lineTotal = Math.max(
                 0,
-                Math.round(line.item.selling_price_minor * line.quantity) - line.discountMinor
+                Math.round((line.item.selling_price_minor + modifierDelta) * line.quantity) - line.discountMinor
               );
               return (
                 <div key={line.localId} className="cart-line">
@@ -537,6 +549,13 @@ export default function PosWorkspace() {
                         {flags?.vatRegistered && line.item.tax_rate_bps > 0 ? ` • VAT ${line.item.tax_rate_bps / 100}%` : ''}
                         {line.kitchenStatus !== 'NONE' && ` • ${line.kitchenStatus}`}
                       </div>
+                      {line.modifiers.length > 0 && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          {line.modifiers
+                            .map((m) => `+ ${m.modifier_name}${m.price_delta_minor ? ` (${formatKes(m.price_delta_minor)})` : ''}`)
+                            .join(', ')}
+                        </div>
+                      )}
                     </div>
                     <div style={{ textAlign: 'right', fontWeight: 700 }}>{formatKes(lineTotal)}</div>
                   </div>
@@ -565,6 +584,13 @@ export default function PosWorkspace() {
                       ✕
                     </button>
                   </div>
+                  {isRestaurant && (
+                    <div className="cart-line-extra">
+                      <button className="btn small" onClick={() => setModifierLineId(line.localId)}>
+                        {line.modifiers.length > 0 ? 'Edit modifiers' : 'Modifiers'}
+                      </button>
+                    </div>
+                  )}
                   {(line.item.is_serialized ?? 0) === 1 && (
                     <div className="cart-line-extra">
                       <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
@@ -701,6 +727,23 @@ export default function PosWorkspace() {
           }}
         />
       )}
+      {modal === 'menu' && <ModifiersRecipesModal onClose={() => setModal(null)} />}
+      {modifierLineId && (() => {
+        const line = cart.find((l) => l.localId === modifierLineId);
+        if (!line) return null;
+        return (
+          <LineModifiersModal
+            itemId={line.item.id}
+            itemName={line.item.name}
+            selected={line.modifiers}
+            onSave={(mods) => {
+              updateLineModifiers(line.localId, mods);
+              setModifierLineId(null);
+            }}
+            onClose={() => setModifierLineId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

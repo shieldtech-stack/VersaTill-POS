@@ -408,6 +408,23 @@ describe('computeCartTotals', () => {
     });
     assert.equal(r.taxTotalMinor, 0);
   });
+
+  test('modifier price deltas change the unit price', () => {
+    const r = computeCartTotals({
+      cart: [
+        {
+          item: { selling_price_minor: 1000, tax_rate_bps: 0 },
+          quantity: 2,
+          discountMinor: 0,
+          assignedStaffId: null,
+          modifiers: [{ price_delta_minor: 50 }, { price_delta_minor: 25 }],
+        },
+      ],
+      profile,
+      users: [],
+    });
+    assert.equal(r.grandTotalMinor, 2150);
+  });
 });
 
 describe('business config', () => {

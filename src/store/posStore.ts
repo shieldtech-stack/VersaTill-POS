@@ -23,6 +23,7 @@ export interface CartLine {
   notes: string;
   kitchenStatus: 'NONE' | 'PENDING' | 'PRINTED';
   serialNumbers?: string[];
+  modifiers: Array<{ modifier_id: string | null; modifier_name: string; price_delta_minor: number }>;
 }
 
 interface PosState {
@@ -58,6 +59,7 @@ interface PosState {
   assignLineStaff: (localId: string, staffId: string | null) => void;
   updateLineNotes: (localId: string, notes: string) => void;
   updateLineSerials: (localId: string, serials: string[]) => void;
+  updateLineModifiers: (localId: string, modifiers: CartLine['modifiers']) => void;
   removeCartLine: (localId: string) => void;
   setCartMeta: (meta: Partial<{ tableTag: string; customerName: string; customerPhone: string; orderNotes: string }>) => void;
   clearCart: () => void;
@@ -193,6 +195,7 @@ export const usePosStore = create<PosState>((set, get) => ({
             notes: '',
             kitchenStatus,
             serialNumbers: [],
+            modifiers: [],
           },
         ],
       });
@@ -225,6 +228,7 @@ export const usePosStore = create<PosState>((set, get) => ({
           assignedStaffId: null,
           notes: '',
           kitchenStatus,
+          modifiers: [],
         },
       ],
     });
@@ -266,6 +270,12 @@ export const usePosStore = create<PosState>((set, get) => ({
     });
   },
 
+  updateLineModifiers: (localId, modifiers) => {
+    set({
+      cart: get().cart.map((c) => (c.localId === localId ? { ...c, modifiers } : c)),
+    });
+  },
+
   removeCartLine: (localId) => {
     set({ cart: get().cart.filter((c) => c.localId !== localId) });
   },
@@ -300,6 +310,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         assigned_staff_id: c.assignedStaffId,
         notes: c.notes || null,
         kitchen_status: c.kitchenStatus,
+        modifiers: c.modifiers.length > 0 ? c.modifiers : null,
       })),
     });
     await get().refreshCatalogAndHeld();
@@ -322,6 +333,11 @@ export const usePosStore = create<PosState>((set, get) => ({
         assignedStaffId: oi.assigned_staff_id,
         notes: oi.notes ?? '',
         kitchenStatus: oi.kitchen_status,
+        modifiers: (oi.modifiers ?? []).map((m) => ({
+          modifier_id: null,
+          modifier_name: m.modifier_name,
+          price_delta_minor: m.price_delta_minor,
+        })),
       };
     });
 
@@ -356,6 +372,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         notes: c.notes || null,
         kitchen_status: c.kitchenStatus,
         serial_numbers: c.serialNumbers ?? null,
+        modifiers: c.modifiers.length > 0 ? c.modifiers : null,
       })),
       payments,
     });
@@ -375,6 +392,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         quantity: line.quantity,
         discountMinor: line.discountMinor,
         assignedStaffId: line.assignedStaffId,
+        modifiers: line.modifiers,
       })),
       profile,
       users,

@@ -211,7 +211,7 @@ export interface CartLineInput {
   uom_id?: string | null;
   uom_conversion_id?: string | null;
   serial_numbers?: string[] | null;
-  modifiers?: Array<{ modifier_id: string; modifier_name: string; price_delta_minor: number }> | null;
+  modifiers?: Array<{ modifier_id?: string | null; modifier_name: string; price_delta_minor: number }> | null;
 }
 
 export interface PaymentInput {

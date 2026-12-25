@@ -517,6 +517,7 @@ export interface CartLineForTotals {
   quantity: number;
   discountMinor: number;
   assignedStaffId: string | null;
+  modifiers?: Array<{ price_delta_minor?: number | null }> | null;
 }
 
 export interface CartTotalsInput {
@@ -542,9 +543,14 @@ export function computeCartTotals(input: CartTotalsInput): {
         ? input.users.find((u) => u.id === line.assignedStaffId)
         : undefined;
 
+    const modifierDelta = (line.modifiers ?? []).reduce(
+      (sum, m) => sum + Math.round(Number(m.price_delta_minor) || 0),
+      0
+    );
+
     return calculateLineTotals({
       quantity: line.quantity,
-      unitPriceMinor: line.item.selling_price_minor,
+      unitPriceMinor: line.item.selling_price_minor + modifierDelta,
       discountMinor: line.discountMinor,
       taxRateBps: vatRegistered ? line.item.tax_rate_bps : 0,
       taxMode,
