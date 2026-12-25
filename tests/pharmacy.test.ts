@@ -109,6 +109,43 @@ test('FEFO allocates the oldest-expiry batch first', () => {
   teardown(dir, db);
 });
 
+test('whitespace-only Rx note is rejected for controlled drug', () => {
+  const { repo, dir, db } = setupDb();
+  const user = repo.verifyUserPin('1111');
+  repo.openShift(user.id, 0);
+  const item = db.prepare("SELECT id FROM catalog_items WHERE sku = 'PHM-004'").get() as { id: string };
+  assert.throws(
+    () =>
+      repo.completeCheckout({
+        user_id: user.id,
+        order_type: 'DIRECT_SALE',
+        customer_name: '   ',
+        notes: '   ',
+        items: [{ item_id: item.id, quantity: 1, discount_minor: 0, assigned_staff_id: null }],
+        payments: [{ payment_method: 'CASH', amount_minor: 100000, tendered_minor: 100000 }],
+      }),
+    /Controlled\/Rx medication requires/i
+  );
+  teardown(dir, db);
+});
+
+test('Rx note is stored on the order for audit', () => {
+  const { repo, dir, db } = setupDb();
+  const user = repo.verifyUserPin('1111');
+  repo.openShift(user.id, 0);
+  const item = db.prepare("SELECT id FROM catalog_items WHERE sku = 'PHM-004'").get() as { id: string };
+  const detail = repo.completeCheckout({
+    user_id: user.id,
+    order_type: 'DIRECT_SALE',
+    notes: '  Rx: Dr. A, patient John  ',
+    items: [{ item_id: item.id, quantity: 1, discount_minor: 0, assigned_staff_id: null }],
+    payments: [{ payment_method: 'CASH', amount_minor: 100000, tendered_minor: 100000 }],
+  });
+  const order = db.prepare('SELECT notes FROM orders WHERE id = ?').get(detail.order.id) as { notes: string | null };
+  assert.equal(order.notes, 'Rx: Dr. A, patient John', 'note is trimmed and stored');
+  teardown(dir, db);
+});
+
 test('batch history is recorded on sale (batch_id on order item)', () => {
   const { repo, dir, db } = setupDb();
   const user = repo.verifyUserPin('1111');

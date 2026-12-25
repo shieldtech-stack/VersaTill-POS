@@ -1911,7 +1911,7 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
         customer?.id ?? null,
         orderCustomerName,
         orderCustomerPhone,
-        req.notes ?? null,
+        req.notes?.trim() || null,
         now
       );
     }
@@ -2211,7 +2211,7 @@ export function completeCheckout(req: CheckoutRequest, ctx?: TerminalContext): O
       customer?.id ?? null,
       orderCustomerName,
       orderCustomerPhone,
-      req.notes ?? null,
+      req.notes?.trim() || null,
       ctx?.terminal_id ?? null,
       subtotalTotal,
       discountTotal,
